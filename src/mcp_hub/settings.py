@@ -8,30 +8,37 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    """환경변수 / .env 설정.
+
+    pydantic-settings 가 필드 이름을 대소문자 구분 없이 같은 이름의 환경변수와 자동 연결한다.
+    (예: llm_reasoning_effort ← LLM_REASONING_EFFORT). 각 필드 옆 주석이 대응하는 환경변수 이름이다.
+    새 필드를 추가하면 .env.example 과 .env 도 함께 갱신한다.
+    """
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # 내부 LLM (OpenAI 호환: Ollama / vLLM / LM Studio)
-    llm_base_url: str = "http://localhost:11434/v1"
-    llm_model: str = "qwen3.6:35b-a3b"
-    llm_api_key: str = "ollama"
-    llm_temperature: float = 0.2
-    llm_timeout_s: float = 180
-    llm_max_tokens: int = 4096
+    llm_base_url: str = "http://localhost:11434/v1"  # env: LLM_BASE_URL
+    llm_model: str = "qwen3.6:35b-a3b"  # env: LLM_MODEL
+    llm_api_key: str = "ollama"  # env: LLM_API_KEY
+    llm_temperature: float = 0.2  # env: LLM_TEMPERATURE
+    llm_timeout_s: float = 180  # env: LLM_TIMEOUT_S
+    llm_max_tokens: int = 4096  # env: LLM_MAX_TOKENS — 응답 1회 최대 생성 토큰(무한 생성 방지)
     # none | low | medium | high | "" (서버 기본값). Qwen3 생각 모드는 느리고 끝없이 길어질 수 있어 기본 none
-    llm_reasoning_effort: str = "none"
-    llm_extra_body: str = ""
+    llm_reasoning_effort: str = "none"  # env: LLM_REASONING_EFFORT
+    llm_extra_body: str = ""  # env: LLM_EXTRA_BODY — 추가 요청 파라미터(JSON 객체)
 
     # Hub API
-    hub_host: str = "127.0.0.1"
-    hub_port: int = 8000
-    hub_api_keys: str = ""
+    hub_host: str = "127.0.0.1"  # env: HUB_HOST
+    hub_port: int = 8000  # env: HUB_PORT
+    hub_api_keys: str = ""  # env: HUB_API_KEYS — "이름:키,이름:키". 비우면 인증 비활성
 
     # Agent
-    agent_max_steps: int = 6
-    agent_timeout_s: float = 180
-    servers_config: str = "config/servers.yaml"
-    catalog_ttl_s: float = 600
-    log_level: str = "INFO"
+    agent_max_steps: int = 6  # env: AGENT_MAX_STEPS
+    agent_timeout_s: float = 180  # env: AGENT_TIMEOUT_S
+    servers_config: str = "config/servers.yaml"  # env: SERVERS_CONFIG
+    catalog_ttl_s: float = 600  # env: CATALOG_TTL_S — 도구 목록 캐시 유효 시간(초)
+    log_level: str = "INFO"  # env: LOG_LEVEL
 
     def api_key_map(self) -> dict[str, str]:
         """{api_key: client_name}"""
