@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+이 저장소는 MCP Hub Agent입니다. 여러 원격 MCP 서버(법령, KOSIS, 열린국회)를 로컬 Qwen으로 조합해 JSON 또는 SSE로 답하는 Python FastAPI 서비스이며, 외부 Agent(Claude, Gemini, 모두의 AI 등)가 HTTP로 호출합니다.
+
+## 명령어
+시스템 Python은 3.9라서 쓸 수 없습니다. 항상 uv(Python 3.12)를 씁니다. uv가 PATH에 없을 수 있으니 `~/.local/bin/uv`로 부릅니다.
+
+```bash
+~/.local/bin/uv sync                          # 의존성 설치
+~/.local/bin/uv run mcp-hub                   # 서버 실행 (127.0.0.1:8000, /docs)
+~/.local/bin/uv run pytest                    # 단위 테스트 (네트워크 불필요)
+~/.local/bin/uv run pytest -m integration     # 실서버: law·kosis·bill MCP + 로컬 Qwen
+```
+
+- 로컬 LLM은 Ollama(`http://localhost:11434/v1`, 모델 `qwen3.6:35b-a3b`)입니다.
+- Ollama가 응답하지 않으면 사용자에게 재시작을 요청합니다. 임의로 종료하지 않습니다.
+
+## 구조
+```
+src/mcp_hub/
+  connectors/  registry(servers.yaml) · client(MCP Streamable HTTP) · catalog · auth_providers · resilience
+  llm/         openai_compat(Qwen) · textproc(<think>/<tool_call> 보정)
+  agent/       orchestrator(루프) · router(서버 선택) · executor · prompts · events
+  api/         routes_query(JSON/SSE) · routes_tools · routes_admin · deps(인증)
+  output/      aggregator(JSON) · sse
+  hub.py       구성요소 묶음, reload
+```
+
+- 처리 흐름: Orchestrator가 `AgentEvent` 스트림을 냅니다. SSE는 이 스트림을 그대로 보내고, JSON은 `done` 이벤트를 집계해 만듭니다. 두 응답 방식의 로직이 따로 갈라지지 않게 유지합니다.
+- 상세 설계는 `docs/PLAN.md`, API 계약은 `docs/API.md`, 설치·운영·진행 현황은 `docs/DEVELOPMENT.md`에 있습니다.
+
+## 작업 규칙
+- 기획·계획·개발 문서는 `docs/`에 둡니다. 기능을 추가하거나 검증하면 `docs/DEVELOPMENT.md`의 진행 현황과 검증 기록을 갱신합니다.
+- **MCP 서버 추가는 코드 수정 없이 `config/servers.yaml`에** 합니다(id, url, description, keywords, auth, agent_hint). 비밀값은 `${VAR}`로 참조하고 실제 값은 `.env`에 둡니다.
+- 서버별 검색 요령은 프롬프트 코드에 하드코딩하지 않고, 해당 서버의 `agent_hint`에 적습니다.
+- API 응답 형식(`schemas.py`, SSE 이벤트)을 바꾸면 외부 Agent 계약이 바뀝니다. `docs/API.md`도 함께 고칩니다.
+- 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다.
+
+## 비밀값
+- `.env`(LAW_OC, BILL_MCP_TOKEN, BILL_MCP_URL, HUB_API_KEYS)는 커밋하지 않습니다(`.gitignore` 처리됨).
+- `BILL_MCP_URL`은 경로에 연결 토큰이 들어 있는 개인 링크입니다. 로그·출력·테스트 코드·커밋에 실제 값이나 그 일부를 남기지 않습니다. 테스트에는 가짜 값을 씁니다.
+- 로그는 `main.RedactSecrets`가 URL 경로 속 긴 토큰을 가리고, httpx 계열 로그는 WARNING으로 올려 둡니다. 이 설정을 풀지 않습니다.
+- `.env` 값을 확인할 때는 값 자체를 출력하지 말고 설정 여부와 길이만 봅니다.
+
+## 알려진 동작과 주의점
+- **Qwen 생각 모드**: 기본값은 `LLM_REASONING_EFFORT=none`입니다. 켜면 생성이 끝없이 길어져 Ollama가 멈춘 적이 있습니다. `LLM_MAX_TOKENS`(4096) 상한과 스트리밍 중 시간 제한(`AGENT_TIMEOUT_S`, 마무리 답변 90초)을 없애지 않습니다.
+- **열린국회(bill)**: Bearer 토큰은 401로 거부됩니다. "호환용 개인 링크"(`BILL_MCP_URL`)로만 연결됩니다. `explore_issue`와 `start_research`는 1분 넘게 걸릴 수 있습니다.
+- **법령(law)**: `LAW_OC`는 `law_oc` 헤더로 보냅니다. 키가 없어도 서버가 응답하므로, 실제로 적용되는지는 확인하지 못했습니다.
+- **MCP 연결 방식**: 호출마다 새로 연결하고 initialize 합니다. 도구 목록은 TTL로 캐시합니다.
