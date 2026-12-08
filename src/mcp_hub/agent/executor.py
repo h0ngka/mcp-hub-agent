@@ -45,9 +45,16 @@ def truncate(text: str, limit: int) -> str:
 
 
 class ToolExecutor:
-    def __init__(self, clients: dict[str, ToolCaller], max_result_chars: dict[str, int] | None = None):
+    def __init__(
+        self,
+        clients: dict[str, ToolCaller],
+        max_result_chars: dict[str, int] | None = None,
+        result_hints: dict[str, Any] | None = None,
+    ):
         self.clients = clients
         self.max_result_chars = max_result_chars or {}
+        # {server_id: callable(tool_name, result_text) -> list[str]}
+        self.result_hints = result_hints or {}
 
     async def _one(self, call: ToolCall, allowed: set[str]) -> ToolExecution:
         started = time.monotonic()
@@ -81,6 +88,11 @@ class ToolExecutor:
         except MCPCallError as exc:
             return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc))
         text = truncate(result.text or "(빈 결과)", self.max_result_chars.get(server, 6000))
+        hint_fn = self.result_hints.get(server)
+        if hint_fn:
+            hints = hint_fn(tool, result.text or "")
+            if hints:
+                text += "\n\n[Hub 안내] " + "\n[Hub 안내] ".join(hints)
         if result.is_error:
             return done(server, tool, False, text, text[:300])
         return done(server, tool, True, text)

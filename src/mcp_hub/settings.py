@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Agent
     agent_max_steps: int = 6  # env: AGENT_MAX_STEPS
     agent_timeout_s: float = 180  # env: AGENT_TIMEOUT_S
+    # 라우팅된 서버가 1개를 넘을 때 서버 1개당 더해 주는 단계 수·시간 (복합 질의용)
+    agent_steps_per_extra_server: int = 1  # env: AGENT_STEPS_PER_EXTRA_SERVER
+    agent_timeout_per_extra_server_s: float = 60  # env: AGENT_TIMEOUT_PER_EXTRA_SERVER_S
     servers_config: str = "config/servers.yaml"  # env: SERVERS_CONFIG
     catalog_ttl_s: float = 600  # env: CATALOG_TTL_S — 도구 목록 캐시 유효 시간(초)
     log_level: str = "INFO"  # env: LOG_LEVEL

@@ -238,3 +238,32 @@ async def test_duplicate_tool_call_is_not_executed_again():
     assert len(done["sources"]) == 1
     dup_msg = llm.stream_calls[2]["messages"][-1]
     assert dup_msg["role"] == "tool" and "이미 호출" in dup_msg["content"]
+
+
+async def test_steps_and_timeout_scale_with_routed_servers():
+    # 서버 2개로 라우팅 → 기본 4 + 1 = 5단계까지 허용
+    steps = [tool_step("law__search_law", {"query": f"q{i}"}, f"c{i}") for i in range(5)] + [text_step("마무리")]
+    llm = FakeLLM(steps, route_json='{"servers": ["law", "kosis"], "reason": "복합"}')
+    hub = make_hub(llm, max_steps=4)
+    events = await collect(hub, QueryRequest(query="q"))
+    route = next(e for e in events if e.type == "route").data
+    assert route["max_steps"] == 5
+    done = events[-1].data
+    assert done["usage"]["steps"] == 5 and done["finish_reason"] == "max_steps"
+
+
+async def test_heavy_tools_only_exposed_for_matching_queries():
+    llm = FakeLLM([text_step("a"), text_step("b")], route_json='{"servers": ["law"]}')
+    hub = make_hub(llm)
+    law = hub.clients["law"]
+    law._tools["explore_issue"] = "무거운 결과"
+    law.config = law.config.model_copy(update={"heavy_tools": ["explore_issue"], "heavy_tool_keywords": ["경과"]})
+    hub.catalog.invalidate("law")
+
+    await collect(hub, QueryRequest(query="청년고용 법안 현황"))
+    names = [t["function"]["name"] for t in llm.stream_calls[0]["tools"]]
+    assert "law__explore_issue" not in names and "law__search_law" in names
+
+    await collect(hub, QueryRequest(query="청년고용 법안 심사 경과"))
+    names = [t["function"]["name"] for t in llm.stream_calls[1]["tools"]]
+    assert "law__explore_issue" in names

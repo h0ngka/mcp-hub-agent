@@ -20,6 +20,14 @@ class AuthConfig(BaseModel):
     token: str | None = None
 
 
+class ResultHint(BaseModel):
+    """도구 결과에 contains 문자열이 있으면 hint 를 결과 뒤에 덧붙인다(작은 모델에게 결과 바로 옆 안내가 효과적)."""
+
+    tool: str
+    contains: str
+    hint: str
+
+
 class ServerConfig(BaseModel):
     id: str
     name: str
@@ -33,6 +41,19 @@ class ServerConfig(BaseModel):
     tool_denylist: list[str] = Field(default_factory=list)
     max_result_chars: int = 6000
     agent_hint: str = ""  # 서버 instructions 뒤에 덧붙일 운영자 메모(검색 요령 등)
+    # 느리고 무거운 도구: 질의에 heavy_tool_keywords 중 하나가 있을 때만 LLM 에 노출한다
+    heavy_tools: list[str] = Field(default_factory=list)
+    heavy_tool_keywords: list[str] = Field(default_factory=list)
+    result_hints: list[ResultHint] = Field(default_factory=list)
+
+    def hints_for(self, tool_name: str, result_text: str) -> list[str]:
+        return [h.hint for h in self.result_hints if h.tool == tool_name and h.contains in result_text]
+
+    def heavy_tool_enabled(self, tool_name: str, query: str) -> bool:
+        if tool_name not in self.heavy_tools:
+            return True
+        q = query.lower()
+        return any(kw.lower() in q for kw in self.heavy_tool_keywords)
 
     @field_validator("id")
     @classmethod

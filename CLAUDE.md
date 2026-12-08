@@ -32,7 +32,10 @@ src/mcp_hub/
 ## 작업 규칙
 - 기획·계획·개발 문서는 `docs/`에 둡니다. 기능을 추가하거나 검증하면 `docs/DEVELOPMENT.md`의 진행 현황과 검증 기록을 갱신합니다.
 - **MCP 서버 추가는 코드 수정 없이 `config/servers.yaml`에** 합니다(id, url, description, keywords, auth, agent_hint). 비밀값은 `${VAR}`로 참조하고 실제 값은 `.env`에 둡니다.
-- 서버별 검색 요령은 프롬프트 코드에 하드코딩하지 않고, 해당 서버의 `agent_hint`에 적습니다.
+- 서버별 검색 요령은 프롬프트 코드에 하드코딩하지 않고 `servers.yaml`에 적습니다.
+  - `agent_hint`: 시스템 프롬프트에 들어가는 안내
+  - `result_hints`: 특정 도구 결과 바로 뒤에 붙는 안내. 작은 모델에는 이쪽이 더 효과적입니다
+  - `heavy_tools` / `heavy_tool_keywords`: 느린 도구를 키워드가 있는 질의에서만 노출
 - API 응답 형식(`schemas.py`, SSE 이벤트)을 바꾸면 외부 Agent 계약이 바뀝니다. `docs/API.md`도 함께 고칩니다.
 - 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다.
 

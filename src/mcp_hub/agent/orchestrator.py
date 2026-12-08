@@ -113,8 +113,12 @@ class Orchestrator:
         timeout_s: float = 180,
         sessions: SessionStore | None = None,
         final_grace_s: float = 90,
+        steps_per_extra_server: int = 1,
+        timeout_per_extra_server_s: float = 60,
     ):
         self.hub = hub
+        self.steps_per_extra_server = steps_per_extra_server
+        self.timeout_per_extra_server_s = timeout_per_extra_server_s
         self.llm = llm
         self.router = Router(llm)
         self.default_max_steps = default_max_steps
@@ -218,13 +222,23 @@ class Orchestrator:
             decision = await self.router.route(req.query, available, forced)
             usage.add(decision.usage)
             routed, route_reason = decision.servers, decision.reason
-            yield AgentEvent("route", {"servers": routed, "reason": route_reason, "method": decision.method})
+            extra = max(0, len(routed) - 1)
+            deadline += extra * self.timeout_per_extra_server_s
+            yield AgentEvent(
+                "route",
+                {"servers": routed, "reason": route_reason, "method": decision.method, "max_steps": req.max_steps or self.default_max_steps + extra * self.steps_per_extra_server},
+            )
 
             # ── 2) 도구 준비 ──
             entries, tool_errors = await self.hub.get_tools(routed)
             for sid, msg in tool_errors.items():
                 errors.append({"server": sid, "message": msg})
                 yield AgentEvent("error", {"server": sid, "message": msg, "fatal": False})
+            configs = {s.id: s for s in available}
+            entries = [
+                e for e in entries
+                if e.server_id not in configs or configs[e.server_id].heavy_tool_enabled(e.name, req.query)
+            ]
             tools = to_openai_tools(entries)
             allowed = {e.qualified_name for e in entries}
 
@@ -237,7 +251,7 @@ class Orchestrator:
             messages.append({"role": "user", "content": req.query})
 
             stream_tokens = req.mode == "answer"
-            max_steps = req.max_steps or self.default_max_steps
+            max_steps = req.max_steps or self.default_max_steps + extra * self.steps_per_extra_server
 
             # ── 3) Agent 루프 ──
             final: LLMResponse | None = None

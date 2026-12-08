@@ -28,7 +28,7 @@ servers:
     keywords: [통계, 인구, 실업률, 고용률, 물가, 소득, GDP, 출생, 사망, 가구, 지역별, 추이, 수치]
     auth:
       type: none
-    timeout_s: 45
+    timeout_s: 90
     enabled: true
     max_result_chars: 6000
 
@@ -53,5 +53,15 @@ servers:
       정식 명칭을 모르면 law__search_law 가 있을 때 그것으로 먼저 정식 명칭을 확인한다(예: '청년고용' → '청년고용촉진 특별법').
       law 도구가 없으면 흔한 법률명 형태(○○에 관한 특별법, ○○ 촉진법)를 바꿔 가며 검색하되 같은 인자를 반복하지 않는다.
       결과 0건은 법안이 없다는 뜻이 아니다.
-      explore_issue·start_research 는 매우 무거워 1분 이상 걸릴 수 있다. 특정 법안 하나의 심사·토론 경과를 물을 때만 쓰고,
       넓은 주제의 법안 현황은 search_bills 로 답한다.
+    # 도구 결과 바로 뒤에 붙이는 안내 (contains 문자열이 결과에 있을 때)
+    result_hints:
+      - tool: search_bills
+        contains: '"returned_count": 0'
+        hint: >-
+          0건입니다. 이 서버는 띄어쓰기에 민감합니다. 법률명을 law 검색 결과의 정식 명칭과 글자·띄어쓰기까지 똑같이
+          query 와 korean_query 에 넣어 다시 검색하세요(예: '청년고용촉진 특별법' O / '청년고용촉진특별법' X).
+          0건은 법안이 없다는 뜻이 아닙니다.
+    # 1분 이상 걸리는 조사 도구: 심사·토론 경과를 묻는 질의에서만 노출
+    heavy_tools: [explore_issue, start_research]
+    heavy_tool_keywords: [경과, 논의, 토론, 찬반, 심사, 심의, 회의록, 발언, 쟁점, 입법과정, 입법 과정]

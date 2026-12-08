@@ -56,3 +56,18 @@ async def test_executor_parallel_and_guards():
 def test_truncate():
     assert truncate("abc", 10) == "abc"
     assert truncate("abcdef", 3).startswith("abc\n…")
+
+
+async def test_result_hints_appended():
+    from mcp_hub.connectors.registry import ResultHint, ServerConfig
+
+    cfg = ServerConfig(
+        id="bill", name="b", url="u",
+        result_hints=[ResultHint(tool="search_bills", contains='"returned_count": 0', hint="띄어쓰기 확인")],
+    )
+    bill = FakeMCPClient("bill", {"search_bills": '{"returned_count": 0}', "other": '{"returned_count": 0}'})
+    ex = ToolExecutor({"bill": bill}, None, {"bill": cfg.hints_for})
+    allowed = {"bill__search_bills", "bill__other"}
+    r = await ex.run([ToolCall("1", "bill__search_bills", {}), ToolCall("2", "bill__other", {})], allowed)
+    assert r[0].text.endswith("[Hub 안내] 띄어쓰기 확인")
+    assert "Hub 안내" not in r[1].text

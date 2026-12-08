@@ -32,6 +32,8 @@ class Hub:
             default_max_steps=settings.agent_max_steps,
             timeout_s=settings.agent_timeout_s,
             sessions=self.sessions,
+            steps_per_extra_server=settings.agent_steps_per_extra_server,
+            timeout_per_extra_server_s=settings.agent_timeout_per_extra_server_s,
         )
         self._reload_lock = asyncio.Lock()
 
@@ -78,7 +80,11 @@ class Hub:
         changes["removed"] = [sid for sid in self.clients if sid not in new]
         self.clients = new
         self.catalog.set_sources(new)
-        self._executor = ToolExecutor(new, {sid: c.config.max_result_chars for sid, c in new.items()})
+        self._executor = ToolExecutor(
+            new,
+            {sid: c.config.max_result_chars for sid, c in new.items()},
+            {sid: c.config.hints_for for sid, c in new.items() if c.config.result_hints},
+        )
         return changes
 
     async def warm_up(self, server_ids: list[str] | None = None) -> None:
