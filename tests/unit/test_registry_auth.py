@@ -32,7 +32,8 @@ def test_shipped_servers_yaml_loads():
     ids = [s.id for s in servers]
     assert ids == ["law", "kosis", "bill"]
     assert servers[2].url == "https://x/p/mcp"
-    assert build_headers(servers[0].auth) == {"law_oc": "oc"}
+    assert servers[0].url == "https://mcp.gomdori.app/law?oc=oc"
+    assert build_headers(servers[0].auth) == {}
 
 
 def test_tool_allow_deny():

@@ -19,14 +19,15 @@ log = logging.getLogger("mcp_hub")
 
 
 _SECRET_PATH = re.compile(r"/[A-Za-z0-9_\-=]{32,}")
+_SECRET_QUERY = re.compile(r"([?&][A-Za-z_]*(?:oc|key|token|secret)[A-Za-z_]*=)[^&\s\"']+", re.IGNORECASE)
 
 
 class RedactSecrets(logging.Filter):
-    """URL 경로에 들어간 긴 토큰(개인 MCP 링크 등)을 로그에서 가린다."""
+    """URL 경로의 긴 토큰(개인 MCP 링크)과 oc·key·token 쿼리 값을 로그에서 가린다."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
-        redacted = _SECRET_PATH.sub("/***", msg)
+        redacted = _SECRET_QUERY.sub(r"\1***", _SECRET_PATH.sub("/***", msg))
         if redacted != msg:
             record.msg, record.args = redacted, None
         return True

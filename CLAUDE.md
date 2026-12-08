@@ -46,5 +46,5 @@ src/mcp_hub/
 ## 알려진 동작과 주의점
 - **Qwen 생각 모드**: 기본값은 `LLM_REASONING_EFFORT=none`입니다. 켜면 생성이 끝없이 길어져 Ollama가 멈춘 적이 있습니다. `LLM_MAX_TOKENS`(4096) 상한과 스트리밍 중 시간 제한(`AGENT_TIMEOUT_S`, 마무리 답변 90초)을 없애지 않습니다.
 - **열린국회(bill)**: Bearer 토큰은 401로 거부됩니다. "호환용 개인 링크"(`BILL_MCP_URL`)로만 연결됩니다. `explore_issue`와 `start_research`는 1분 넘게 걸릴 수 있습니다.
-- **법령(law)**: `LAW_OC`는 `law_oc` 헤더로 보냅니다. 키가 없어도 서버가 응답하므로, 실제로 적용되는지는 확인하지 못했습니다.
+- **법령(law)**: `LAW_OC`는 URL 쿼리(`https://mcp.gomdori.app/law?oc=${LAW_OC}`)로 보냅니다. 키가 없거나 잘못돼도 서버가 똑같이 응답하므로, 실제로 적용되는지는 결과로 확인할 수 없습니다. 키가 URL에 들어가므로 `/v1/servers` 응답과 로그에서는 쿼리를 가립니다.
 - **MCP 연결 방식**: 호출마다 새로 연결하고 initialize 합니다. 도구 목록은 TTL로 캐시합니다.

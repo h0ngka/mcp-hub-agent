@@ -213,3 +213,7 @@ def test_log_redaction():
     rec = logging.LogRecord("httpx", logging.INFO, "", 0, "POST %s 200", ("https://h.app/mcp/t/FAKEtoken0123456789abcdefghijklmnopqrstuv",), None)
     RedactSecrets().filter(rec)
     assert rec.getMessage() == "POST https://h.app/mcp/t/*** 200"
+
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "GET https://mcp.gomdori.app/law?oc=myoc123&q=1 failed", None, None)
+    RedactSecrets().filter(rec)
+    assert rec.getMessage() == "GET https://mcp.gomdori.app/law?oc=***&q=1 failed"

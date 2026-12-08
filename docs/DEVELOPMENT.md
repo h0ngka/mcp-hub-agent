@@ -85,7 +85,7 @@ QueryRequest → Orchestrator.run()
 
 ## 7. 자격증명 메모
 - `.env` 값은 시작할 때 OS 환경변수로 올라가고, `servers.yaml`의 `${VAR}` 치환에 쓰입니다.
-- law: `LAW_OC`를 `law_oc` 헤더로 보냅니다. 다만 키가 없거나 잘못돼도 서버가 똑같이 응답하므로(서버 쪽 기본 키로 추정) 실제로 적용되는지는 확인하지 못했습니다.
+- law: `LAW_OC`를 URL 쿼리 `?oc=`로 보냅니다(`https://mcp.gomdori.app/law?oc=${LAW_OC}`). 다만 키가 없거나 잘못돼도 서버가 똑같이 응답하므로(서버 쪽 기본 키로 추정) 실제로 적용되는지는 결과로 확인할 수 없습니다. `/v1/servers`에는 쿼리를 `?***`로, 로그에는 `oc=***`로 가려서 보여줍니다.
 - bill: `BILL_MCP_URL`(호환용 개인 링크)이 비어 있으면 `missing_credentials` 상태로 비활성됩니다. `/v1/servers`에는 URL의 긴 경로 조각과 쿼리를 `***`로 가려서 보여줍니다.
 
 ## 8. 진행 현황

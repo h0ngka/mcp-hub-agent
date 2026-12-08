@@ -11,13 +11,12 @@
 servers:
   - id: law
     name: Korean Law MCP
-    url: https://mcp.gomdori.app/law
+    # 국가법령정보 공동활용 OC 를 쿼리 파라미터로 전달 (https://mcp.gomdori.app/law?oc=<OC>)
+    url: "https://mcp.gomdori.app/law?oc=${LAW_OC}"
     description: "대한민국 법령·시행령·조례·행정규칙 검색과 조문 본문, 판례·해석례·결정문, 신구조문 대비, 벌칙·과태료, 생활법령 해설"
     keywords: [법, 법령, 법률, 조문, 조례, 시행령, 시행규칙, 판례, 판결, 과태료, 벌칙, 규정, 위반]
     auth:
-      # 국가법령정보 공동활용 OC. 비어 있으면 헤더를 보내지 않음(서버 기본 키 사용)
-      type: header
-      headers: { law_oc: "${LAW_OC}" }
+      type: none
     timeout_s: 40
     enabled: true
     max_result_chars: 6000

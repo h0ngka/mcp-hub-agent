@@ -10,7 +10,7 @@
 ## 2. 사전 조사 결과 (2026-12-08 실측)
 | 서버 | Transport | 인증 | 도구(일부) |
 |---|---|---|---|
-| law `https://mcp.gomdori.app/law` | Streamable HTTP, JSON 응답, protocol 2025-06-18 | 없음 (선택: `law_oc`/`x-api-key` 헤더) | search_law, get_law_text, legal_research, legal_analysis, search_decisions, get_decision_text, get_annexes, ordinance_radar, discover_tools, execute_tool |
+| law `https://mcp.gomdori.app/law` | Streamable HTTP, JSON 응답, protocol 2025-06-18 | 없음 (선택: URL 쿼리 `?oc=<OC>`) | search_law, get_law_text, legal_research, legal_analysis, search_decisions, get_decision_text, get_annexes, ordinance_radar, discover_tools, execute_tool |
 | kosis `https://kosismcp2026.vercel.app/api/mcp` | Streamable HTTP, **SSE 응답**, protocol 2025-03-26, `listChanged` | 없음 | kosis_search, kosis_get_data, kosis_table_info, kosis_meta, kosis_list, kosis_indicator, kosis_region_code, kosis_item_search, kosis_local_search, kosis_validate |
 | bill `https://korean-bill-debate-mcp.vercel.app/mcp` | Streamable HTTP | **401: OAuth 또는 개인 연결 토큰(Bearer) 필요**, scope `mcp:tools offline_access` | (토큰을 받은 뒤 확인) |
 
@@ -111,7 +111,7 @@ servers:
     url: https://mcp.gomdori.app/law
     description: "대한민국 법령·조례·행정규칙·판례·해석례 검색과 본문 조회, 신구조문 대비, 벌칙 조회"
     keywords: [법, 법령, 조례, 판례, 시행령, 과태료]
-    auth: { type: none }          # 선택: { type: header, headers: { law_oc: ${LAW_OC} } }
+    auth: { type: none }          # OC 는 url 에 ?oc=${LAW_OC} 로 전달
     timeout_s: 30
     enabled: true
     tool_allowlist: []            # 비우면 전체
