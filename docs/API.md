@@ -182,7 +182,7 @@ Hub 자체가 MCP 서버(Streamable HTTP, stateless)로도 동작합니다. MCP�
 
 클라이언트 등록 예 (Claude Code):
 ```bash
-claude mcp add --transport http public-data http://127.0.0.1:8000/mcp \
+claude mcp add --transport http MCP-HUB-AGENT http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer <HUB_API_KEY>"
 ```
 
@@ -211,11 +211,11 @@ GATEWAY_EXPOSE_TOOLS=false       # (선택) ask_public_data 만 노출
 ```
 서버를 재시작한 뒤, 다른 PC에서 `curl http://<Hub PC IP>:8000/healthz`가 `{"status":"ok"}`를 돌려주면 연결 준비가 된 것입니다. Hub PC의 IP는 macOS에서 `ipconfig getifaddr en0`로 확인합니다.
 
-다른 PC에서 등록하는 방법 (`<HUB_IP>`와 `<HUB_API_KEY>`는 실제 값으로 바꿉니다). `HUB_AUTH_ENABLED=false`이면 아래 예시에서 `Authorization` 헤더 부분을 빼면 됩니다(예: `claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp`).
+다른 PC에서 등록하는 방법 (`<HUB_IP>`와 `<HUB_API_KEY>`는 실제 값으로 바꿉니다). `HUB_AUTH_ENABLED=false`이면 아래 예시에서 `Authorization` 헤더 부분을 빼면 됩니다(예: `claude mcp add --transport http MCP-HUB-AGENT http://<HUB_IP>:8000/mcp`).
 
 **Claude Code**
 ```bash
-claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp \
+claude mcp add --transport http MCP-HUB-AGENT http://<HUB_IP>:8000/mcp \
   --header "Authorization: Bearer <HUB_API_KEY>"
 ```
 
@@ -223,7 +223,7 @@ claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp \
 ```json
 {
   "mcpServers": {
-    "public-data": {
+    "MCP-HUB-AGENT": {
       "httpUrl": "http://<HUB_IP>:8000/mcp",
       "headers": { "Authorization": "Bearer <HUB_API_KEY>" },
       "timeout": 400000
@@ -236,7 +236,7 @@ claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp \
 ```json
 {
   "mcpServers": {
-    "public-data": {
+    "MCP-HUB-AGENT": {
       "command": "npx",
       "args": ["-y", "mcp-remote", "http://<HUB_IP>:8000/mcp", "--allow-http",
                "--header", "Authorization:Bearer ${HUB_API_KEY}"],
