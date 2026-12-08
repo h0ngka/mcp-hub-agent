@@ -201,6 +201,56 @@ async with httpx.AsyncClient(headers={"Authorization": "Bearer <HUB_API_KEY>"}, 
 
 `ask_public_data`는 수십 초에서 수 분이 걸릴 수 있습니다. 클라이언트의 도구 호출 타임아웃을 넉넉하게 잡으세요.
 
+### 내부망의 다른 PC에서 등록하기
+Hub PC 쪽 준비 (`.env`):
+```
+HUB_HOST=0.0.0.0                 # 모든 네트워크 주소에서 접속 허용
+HUB_API_KEYS=이름:무작위키,...    # 견본 키(change-me-*)는 반드시 교체
+GATEWAY_EXPOSE_TOOLS=false       # (선택) ask_public_data 만 노출
+```
+서버를 재시작한 뒤, 다른 PC에서 `curl http://<Hub PC IP>:8000/healthz`가 `{"status":"ok"}`를 돌려주면 연결 준비가 된 것입니다. Hub PC의 IP는 macOS에서 `ipconfig getifaddr en0`로 확인합니다.
+
+다른 PC에서 등록하는 방법 (`<HUB_IP>`와 `<HUB_API_KEY>`는 실제 값으로 바꿉니다):
+
+**Claude Code**
+```bash
+claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp \
+  --header "Authorization: Bearer <HUB_API_KEY>"
+```
+
+**Gemini CLI** (`~/.gemini/settings.json`)
+```json
+{
+  "mcpServers": {
+    "public-data": {
+      "httpUrl": "http://<HUB_IP>:8000/mcp",
+      "headers": { "Authorization": "Bearer <HUB_API_KEY>" },
+      "timeout": 400000
+    }
+  }
+}
+```
+
+**Claude Desktop** (`claude_desktop_config.json`). 로컬 설정 파일로는 stdio 서버만 등록할 수 있어서 `mcp-remote` 브리지를 씁니다(Node.js 필요):
+```json
+{
+  "mcpServers": {
+    "public-data": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://<HUB_IP>:8000/mcp", "--allow-http",
+               "--header", "Authorization:Bearer ${HUB_API_KEY}"],
+      "env": { "HUB_API_KEY": "<HUB_API_KEY>" }
+    }
+  }
+}
+```
+설정 화면의 "커스텀 커넥터"는 Anthropic 클라우드에서 접속하는 방식이라 내부망 주소에는 닿지 않습니다.
+
+주의할 점:
+- Hub PC가 잠자기에 들어가거나 IP가 바뀌면(DHCP) 접속이 끊깁니다. 계속 쓰려면 잠자기를 끄고, 공유기에서 IP를 고정하는 것이 좋습니다.
+- 통신은 HTTP(암호화 없음)입니다. 신뢰할 수 있는 내부망에서만 쓰세요. 외부에 열 때는 HTTPS 리버스 프록시를 앞에 두어야 합니다.
+- macOS 방화벽을 켜면 Python의 들어오는 연결을 허용해야 합니다.
+
 ## 5. 외부 Agent별 연동 요령
 - **MCP를 지원하는 클라이언트 (Claude Desktop/Code, Gemini CLI 등)**: `/mcp`를 커넥터로 등록합니다(위 4절). 별도 코드가 필요 없습니다.
 - **Claude / Gemini API (function calling)**: `/v1/query`를 도구 하나(`ask_public_data(query, servers?)`)로 등록하고, 응답의 `answer`와 `sources`를 사용합니다.

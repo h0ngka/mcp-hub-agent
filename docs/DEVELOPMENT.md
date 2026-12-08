@@ -133,6 +133,18 @@ QueryRequest → Orchestrator.run()
 
 남은 문제: 서버 3개를 쓰는 복합 질의("청년 실업률 + 청년고용 법률안")는 6단계 한도에 걸리기 쉽습니다. 이번 실행에서는 KOSIS 조회 1회가 45초를 넘겨 통계 수치가 빠졌고, `explore_issue`(75초)도 힌트를 무시하고 호출됐습니다. 실행할 때마다 결과가 달라집니다.
 
+### 검증 기록 6차 (2026-12-08, 내부망 공개)
+- `.env` 변경:
+  - `HUB_HOST=0.0.0.0`
+  - `GATEWAY_EXPOSE_TOOLS=false`: 원본 도구 중계를 끄고 `ask_public_data`만 노출
+  - `HUB_API_KEYS`의 견본 키를 무작위 키로 교체
+- 내부망 주소(`http://<Hub PC IP>:8000/mcp`)로 접속해 확인했습니다. 다른 PC와 같은 경로입니다.
+  - MCP SDK의 Host 헤더 검사에 막히지 않음
+  - 도구 목록은 `ask_public_data` 하나만 보이고, 원본 도구 호출은 거부됨
+  - `ask_public_data`가 9.7초에 정상 답변
+  - 예전 견본 키는 401로 거부됨
+- 실제 다른 PC에서의 등록은 직접 확인하지 못했습니다. 등록 방법은 `docs/API.md` 4절에 있습니다.
+
 ### 검증 기록 5차 (2026-12-08, P7 MCP 게이트웨이)
 - 구현: `src/mcp_hub/gateway.py`. MCP SDK 저수준 `Server`와 `StreamableHTTPSessionManager`(stateless)를 FastAPI의 `/mcp` 경로에 연결했습니다. Hub API Key로 인증합니다.
 - 단위 테스트 8개(`tests/unit/test_gateway.py`): 실제 MCP 클라이언트로 ASGI 앱에 접속해 도구 목록, 중계, `ask_public_data`, 노출 설정, 401, 진행 알림을 확인했습니다. 전체 단위 테스트는 46개 통과입니다.
