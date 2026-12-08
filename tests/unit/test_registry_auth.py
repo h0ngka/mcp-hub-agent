@@ -80,3 +80,12 @@ def test_empty_url_server_is_missing_credentials():
     hub._apply(parse_servers({"servers": [{"id": "b", "name": "b", "url": "${NOPE}"}]}, {}))
     assert hub.clients["b"].health.status == "missing_credentials"
     assert hub.available_servers() == []
+
+
+def test_auth_switch_keeps_keys_but_disables_auth():
+    from mcp_hub.settings import Settings
+
+    on = Settings(_env_file=None, hub_api_keys="claude:k1", hub_auth_enabled=True)
+    off = Settings(_env_file=None, hub_api_keys="claude:k1", hub_auth_enabled=False)
+    assert on.api_key_map() == {"k1": "claude"}
+    assert off.api_key_map() == {}

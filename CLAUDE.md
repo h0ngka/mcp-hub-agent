@@ -39,7 +39,7 @@ src/mcp_hub/
   - `result_hints`: 특정 도구 결과 바로 뒤에 붙는 안내. 작은 모델에는 이쪽이 더 효과적입니다
   - `heavy_tools` / `heavy_tool_keywords`: 느린 도구를 키워드가 있는 질의에서만 노출
 - API 응답 형식(`schemas.py`, SSE 이벤트)을 바꾸면 외부 Agent 계약이 바뀝니다. `docs/API.md`도 함께 고칩니다.
-- 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다.
+- 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다. 단위 테스트는 `tests/conftest.py`가 설정용 환경변수를 지워 실제 `.env`와 격리합니다. 테스트에서는 `Settings(_env_file=None, ...)`로 설정을 직접 만듭니다.
 
 ## 비밀값
 - `.env`(LAW_OC, BILL_MCP_TOKEN, BILL_MCP_URL, HUB_API_KEYS)는 커밋하지 않습니다(`.gitignore` 처리됨).

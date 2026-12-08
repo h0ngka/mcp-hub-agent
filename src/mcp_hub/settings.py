@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     hub_host: str = "127.0.0.1"  # env: HUB_HOST
     hub_port: int = 8000  # env: HUB_PORT
     hub_api_keys: str = ""  # env: HUB_API_KEYS — "이름:키,이름:키". 비우면 인증 비활성
+    hub_auth_enabled: bool = True  # env: HUB_AUTH_ENABLED — false 면 키가 있어도 인증하지 않음(신뢰 내부망 테스트용)
 
     # Agent
     agent_max_steps: int = 6  # env: AGENT_MAX_STEPS
@@ -49,8 +50,10 @@ class Settings(BaseSettings):
     gateway_expose_tools: bool = True  # env: GATEWAY_EXPOSE_TOOLS — {server}__{tool} 원본 도구 중계
 
     def api_key_map(self) -> dict[str, str]:
-        """{api_key: client_name}"""
+        """{api_key: client_name}. 인증을 끈 경우 빈 dict (= 인증 없음)."""
         result: dict[str, str] = {}
+        if not self.hub_auth_enabled:
+            return result
         for item in self.hub_api_keys.split(","):
             item = item.strip()
             if not item:

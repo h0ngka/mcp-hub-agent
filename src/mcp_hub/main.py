@@ -60,16 +60,19 @@ def build_llm(settings: Settings) -> LLMClient:
 
 
 def create_app(settings: Settings | None = None, hub: Hub | None = None, warm_up: bool = True) -> FastAPI:
-    # servers.yaml 의 ${VAR} 치환이 .env 값을 볼 수 있도록 OS 환경변수로 올린다(이미 있는 값은 유지)
-    load_dotenv(".env", override=False)
-    settings = settings or get_settings()
+    if settings is None:
+        # servers.yaml 의 ${VAR} 치환이 .env 값을 볼 수 있도록 OS 환경변수로 올린다(이미 있는 값은 유지).
+        # settings 를 직접 넘긴 경우(테스트 등)에는 실제 .env 를 건드리지 않는다.
+        load_dotenv(".env", override=False)
+        settings = get_settings()
     setup_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.api_keys = settings.api_key_map()
         if not app.state.api_keys:
-            log.warning("HUB_API_KEYS 가 비어 있어 API 인증이 비활성화되었습니다 (개발 모드)")
+            reason = "HUB_AUTH_ENABLED=false" if not settings.hub_auth_enabled else "HUB_API_KEYS 가 비어 있음"
+            log.warning("API 인증이 비활성화되었습니다 (%s). host=%s 에 접속할 수 있는 누구나 Hub 를 사용할 수 있습니다", reason, settings.hub_host)
         app.state.hub = hub or Hub(settings, build_llm(settings))
         if hub is None:
             await app.state.hub.start()

@@ -4,6 +4,7 @@
 - OpenAPI 스펙: `GET /openapi.json`. Swagger UI는 `/docs`에서 볼 수 있습니다. Claude·Gemini 등에 function(tool)으로 등록할 때 이 스펙을 그대로 쓰면 됩니다.
 - 인증: `Authorization: Bearer <API_KEY>` 헤더를 보냅니다. `X-API-Key: <API_KEY>`도 허용합니다.
   - 키는 `.env`의 `HUB_API_KEYS=claude:키1,gemini:키2,modu:키3` 형식으로 외부 Agent마다 따로 발급합니다.
+  - `HUB_AUTH_ENABLED=false`로 설정하면 키를 지우지 않고도 인증을 끌 수 있습니다(REST와 `/mcp` 모두). 신뢰할 수 있는 내부망에서 테스트할 때만 쓰세요. 접속할 수 있는 누구나 Hub를 사용할 수 있습니다.
   - 키를 하나도 설정하지 않으면 인증이 꺼집니다(개발용).
 
 ---
@@ -210,7 +211,7 @@ GATEWAY_EXPOSE_TOOLS=false       # (선택) ask_public_data 만 노출
 ```
 서버를 재시작한 뒤, 다른 PC에서 `curl http://<Hub PC IP>:8000/healthz`가 `{"status":"ok"}`를 돌려주면 연결 준비가 된 것입니다. Hub PC의 IP는 macOS에서 `ipconfig getifaddr en0`로 확인합니다.
 
-다른 PC에서 등록하는 방법 (`<HUB_IP>`와 `<HUB_API_KEY>`는 실제 값으로 바꿉니다):
+다른 PC에서 등록하는 방법 (`<HUB_IP>`와 `<HUB_API_KEY>`는 실제 값으로 바꿉니다). `HUB_AUTH_ENABLED=false`이면 아래 예시에서 `Authorization` 헤더 부분을 빼면 됩니다(예: `claude mcp add --transport http public-data http://<HUB_IP>:8000/mcp`).
 
 **Claude Code**
 ```bash
