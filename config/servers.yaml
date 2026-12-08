@@ -1,0 +1,55 @@
+# MCP 서버 레지스트리
+# - 항목을 추가하고 POST /v1/admin/servers/reload 를 호출하면 코드 수정 없이 반영됩니다.
+# - ${VAR} / ${VAR:-기본값} 은 환경변수(.env)로 치환됩니다.
+# - id 는 소문자/숫자/_ 만 허용하며 '__' 를 포함할 수 없습니다 (도구 이름 네임스페이스 구분자).
+#
+# auth.type:
+#   none   : 인증 없음
+#   header : headers 에 지정한 헤더를 그대로 전송
+#   bearer : Authorization: Bearer <token>  (token 이 비어 있으면 서버는 'missing_credentials' 상태로 비활성)
+
+servers:
+  - id: law
+    name: Korean Law MCP
+    url: https://mcp.gomdori.app/law
+    description: "대한민국 법령·시행령·조례·행정규칙 검색과 조문 본문, 판례·해석례·결정문, 신구조문 대비, 벌칙·과태료, 생활법령 해설"
+    keywords: [법, 법령, 법률, 조문, 조례, 시행령, 시행규칙, 판례, 판결, 과태료, 벌칙, 규정, 위반]
+    auth:
+      # 국가법령정보 공동활용 OC. 비어 있으면 헤더를 보내지 않음(서버 기본 키 사용)
+      type: header
+      headers: { law_oc: "${LAW_OC}" }
+    timeout_s: 40
+    enabled: true
+    max_result_chars: 6000
+
+  - id: kosis
+    name: 국가통계포털(KOSIS)
+    url: https://kosismcp2026.vercel.app/api/mcp
+    description: "국가승인통계 조회: 인구·가구·고용·실업률·물가·소득·GDP 등 통계표 검색, 시계열 데이터, 지역(시도·시군구)별 지표"
+    keywords: [통계, 인구, 실업률, 고용률, 물가, 소득, GDP, 출생, 사망, 가구, 지역별, 추이, 수치]
+    auth:
+      type: none
+    timeout_s: 45
+    enabled: true
+    max_result_chars: 6000
+
+  - id: bill
+    name: 열린국회정보
+    # OAuth 미지원 클라이언트용 "호환용 개인 MCP 링크"(연결 토큰 포함 URL)를 .env 의 BILL_MCP_URL 에 넣는다.
+    # 발급: https://korean-bill-debate-mcp.vercel.app → 열린국회 API 키 입력 → 호환용 링크 만들기
+    # 비어 있으면 서버는 missing_credentials 상태로 비활성.
+    url: "${BILL_MCP_URL}"
+    description: "국회 의안(법률안) 발의·심사·처리 현황, 국회의원 정보, 본회의·위원회 회의록과 토론 내용"
+    keywords: [국회, 의안, 법률안, 법안, 발의, 의원, 회의록, 상임위, 본회의, 국회의원]
+    auth:
+      type: none
+    timeout_s: 90
+    enabled: true
+    max_result_chars: 8000
+    agent_hint: >-
+      [운영 메모] search_bills 는 짧은 키워드보다 법률의 정식 명칭으로 잘 찾는다.
+      예: '전세사기' → query 와 korean_query 에 '전세사기피해자 지원 및 주거안정에 관한 특별법'.
+      정식 명칭을 모르면 law 서버 없이도 흔한 법률명 형태(○○에 관한 특별법, ○○법)를 추측해 여러 번 검색한다.
+      결과 0건은 법안이 없다는 뜻이 아니다.
+      explore_issue·start_research 는 매우 무거워 1분 이상 걸릴 수 있다. 특정 법안 하나의 심사·토론 경과를 물을 때만 쓰고,
+      넓은 주제의 법안 현황은 search_bills 로 답한다.

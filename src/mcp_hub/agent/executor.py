@@ -1,0 +1,89 @@
+"""LLM 이 요청한 tool call 을 MCP 서버에 병렬로 실행한다."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from ..connectors.catalog import split_qualified
+from ..connectors.client import MCPCallError, ToolResult
+from ..llm.base import ToolCall
+
+PREVIEW_CHARS = 300
+
+
+class ToolCaller(Protocol):
+    @property
+    def available(self) -> bool: ...
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult: ...
+
+
+@dataclass
+class ToolExecution:
+    call_id: str
+    qualified_name: str
+    server: str
+    tool: str
+    arguments: dict[str, Any]
+    ok: bool
+    text: str  # LLM 에 돌려줄 내용 (잘린 결과 또는 오류 메시지)
+    latency_ms: int
+    error: str | None = None
+
+    @property
+    def preview(self) -> str:
+        return self.text if len(self.text) <= PREVIEW_CHARS else self.text[:PREVIEW_CHARS] + "…"
+
+
+def truncate(text: str, limit: int) -> str:
+    if limit <= 0 or len(text) <= limit:
+        return text
+    return text[:limit] + f"\n…(결과가 길어 {len(text) - limit}자 생략됨. 더 좁은 조건으로 다시 조회하세요)"
+
+
+class ToolExecutor:
+    def __init__(self, clients: dict[str, ToolCaller], max_result_chars: dict[str, int] | None = None):
+        self.clients = clients
+        self.max_result_chars = max_result_chars or {}
+
+    async def _one(self, call: ToolCall, allowed: set[str]) -> ToolExecution:
+        started = time.monotonic()
+
+        def done(server: str, tool: str, ok: bool, text: str, error: str | None = None) -> ToolExecution:
+            return ToolExecution(
+                call_id=call.id,
+                qualified_name=call.name,
+                server=server,
+                tool=tool,
+                arguments=call.arguments,
+                ok=ok,
+                text=text,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error=error,
+            )
+
+        try:
+            server, tool = split_qualified(call.name)
+        except ValueError:
+            return done("", call.name, False, f"알 수 없는 도구 이름: {call.name}", "unknown tool")
+        if call.name not in allowed:
+            return done(server, tool, False, f"이번 요청에서 사용할 수 없는 도구: {call.name}", "tool not exposed")
+        if call.parse_error:
+            return done(server, tool, False, f"도구 인자 오류: {call.parse_error}. 올바른 JSON 객체로 다시 호출하세요.", call.parse_error)
+        client = self.clients.get(server)
+        if client is None or not client.available:
+            return done(server, tool, False, f"서버 {server} 를 현재 사용할 수 없습니다.", "server unavailable")
+        try:
+            result = await client.call_tool(tool, call.arguments)
+        except MCPCallError as exc:
+            return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc))
+        text = truncate(result.text or "(빈 결과)", self.max_result_chars.get(server, 6000))
+        if result.is_error:
+            return done(server, tool, False, text, text[:300])
+        return done(server, tool, True, text)
+
+    async def run(self, calls: list[ToolCall], allowed: set[str]) -> list[ToolExecution]:
+        return list(await asyncio.gather(*(self._one(c, allowed) for c in calls)))

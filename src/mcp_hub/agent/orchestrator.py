@@ -1,0 +1,298 @@
+"""Agent 루프: 라우팅 → (Qwen tool-call ↔ MCP 실행)* → 최종 답변. 결과는 AgentEvent 스트림으로 낸다."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from collections import OrderedDict
+from typing import Any, AsyncIterator, Protocol
+
+from ..connectors.catalog import ToolEntry, to_openai_tools
+from ..connectors.registry import ServerConfig
+from ..llm.base import LLMClient, LLMResponse, TextDelta, ToolCall, Usage
+from ..schemas import QueryRequest
+from .events import AgentEvent
+from .executor import ToolExecution, ToolExecutor
+from .prompts import FORCE_FINAL, agent_system, tool_message_content
+from .router import Router
+
+log = logging.getLogger(__name__)
+
+
+class HubView(Protocol):
+    """Orchestrator 가 Hub 에서 필요로 하는 것만 정의 (테스트에서 쉽게 대체)."""
+
+    def available_servers(self) -> list[ServerConfig]: ...
+
+    def server_instructions(self, server_id: str) -> str | None: ...
+
+    async def get_tools(self, server_ids: list[str]) -> tuple[list[ToolEntry], dict[str, str]]: ...
+
+    @property
+    def executor(self) -> ToolExecutor: ...
+
+
+class SessionStore:
+    """session_id 별 대화 히스토리(user/assistant 만). 인메모리 LRU."""
+
+    def __init__(self, max_sessions: int = 500, max_turns: int = 10):
+        self.max_sessions = max_sessions
+        self.max_turns = max_turns
+        self._data: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
+
+    def get(self, session_id: str) -> list[dict[str, str]]:
+        if session_id in self._data:
+            self._data.move_to_end(session_id)
+        return list(self._data.get(session_id, []))
+
+    def append(self, session_id: str, user: str, assistant: str) -> None:
+        history = self._data.setdefault(session_id, [])
+        history += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
+        del history[: max(0, len(history) - self.max_turns * 2)]
+        self._data.move_to_end(session_id)
+        while len(self._data) > self.max_sessions:
+            self._data.popitem(last=False)
+
+
+class _StreamOutcome:
+    def __init__(self) -> None:
+        self.response: LLMResponse | None = None
+        self.text = ""
+        self.emitted = False
+        self.timed_out = False
+
+
+def _assistant_tool_message(content: str, calls: list[ToolCall]) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": content or "",
+        "tool_calls": [
+            {
+                "id": c.id,
+                "type": "function",
+                "function": {"name": c.name, "arguments": c.raw_arguments or json.dumps(c.arguments, ensure_ascii=False)},
+            }
+            for c in calls
+        ],
+    }
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        hub: HubView,
+        llm: LLMClient,
+        default_max_steps: int = 6,
+        timeout_s: float = 180,
+        sessions: SessionStore | None = None,
+        final_grace_s: float = 90,
+    ):
+        self.hub = hub
+        self.llm = llm
+        self.router = Router(llm)
+        self.default_max_steps = default_max_steps
+        self.timeout_s = timeout_s
+        self.sessions = sessions or SessionStore()
+        self.final_grace_s = final_grace_s
+
+    async def _consume(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        deadline: float,
+        step: int,
+        emit_tokens: bool,
+        out: "_StreamOutcome",
+    ) -> AsyncIterator[AgentEvent]:
+        """LLM 스트림을 읽으며 token 이벤트를 내고, 마감 시간이 지나면 스트림을 끊는다."""
+        stream = self.llm.stream(messages, tools)
+        parts: list[str] = []
+        try:
+            async for item in stream:
+                if isinstance(item, TextDelta):
+                    if item.text:
+                        parts.append(item.text)
+                        if emit_tokens:
+                            out.emitted = True
+                            yield AgentEvent("token", {"text": item.text, "step": step})
+                else:
+                    out.response = item
+                if out.response is None and time.monotonic() > deadline:
+                    out.timed_out = True
+                    break
+        finally:
+            await stream.aclose()
+            out.text = "".join(parts).strip()
+
+    async def run(self, req: QueryRequest, request_id: str | None = None) -> AsyncIterator[AgentEvent]:
+        request_id = request_id or f"req_{uuid.uuid4().hex[:16]}"
+        started = time.monotonic()
+        deadline = started + self.timeout_s
+        usage = Usage()
+        steps = 0
+        executions: list[ToolExecution] = []
+        errors: list[dict[str, Any]] = []
+        answer: str | None = None
+        finish = "stop"
+        routed: list[str] = []
+        route_reason: str | None = None
+
+        def final_event() -> AgentEvent:
+            include = req.options.include_tool_results
+            return AgentEvent(
+                "done",
+                {
+                    "request_id": request_id,
+                    "session_id": req.session_id,
+                    "answer": answer,
+                    "routed_servers": routed,
+                    "route_reason": route_reason,
+                    "tool_calls": [
+                        {
+                            "call_id": e.call_id,
+                            "server": e.server,
+                            "tool": e.tool,
+                            "arguments": e.arguments,
+                            "status": "ok" if e.ok else "error",
+                            "latency_ms": e.latency_ms,
+                            "result_preview": e.preview if include else None,
+                            "error": e.error,
+                        }
+                        for e in executions
+                    ],
+                    "sources": [
+                        {"server": e.server, "tool": e.tool, "arguments": e.arguments} for e in executions if e.ok
+                    ],
+                    "errors": errors,
+                    "usage": {
+                        "prompt_tokens": usage.prompt_tokens,
+                        "completion_tokens": usage.completion_tokens,
+                        "steps": steps,
+                    },
+                    "elapsed_ms": int((time.monotonic() - started) * 1000),
+                    "finish_reason": finish,
+                },
+            )
+
+        yield AgentEvent("start", {"request_id": request_id})
+
+        try:
+            # ── 1) 라우팅 ──
+            available = self.hub.available_servers()
+            available_ids = {s.id for s in available}
+            forced = None
+            if req.servers:
+                forced = [s for s in req.servers if s in available_ids]
+                for s in req.servers:
+                    if s not in available_ids:
+                        errors.append({"server": s, "message": "unknown or unavailable server"})
+            decision = await self.router.route(req.query, available, forced)
+            usage.add(decision.usage)
+            routed, route_reason = decision.servers, decision.reason
+            yield AgentEvent("route", {"servers": routed, "reason": route_reason, "method": decision.method})
+
+            # ── 2) 도구 준비 ──
+            entries, tool_errors = await self.hub.get_tools(routed)
+            for sid, msg in tool_errors.items():
+                errors.append({"server": sid, "message": msg})
+                yield AgentEvent("error", {"server": sid, "message": msg, "fatal": False})
+            tools = to_openai_tools(entries)
+            allowed = {e.qualified_name for e in entries}
+
+            guides = {sid: self.hub.server_instructions(sid) or "" for sid in routed if sid not in tool_errors}
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": agent_system(guides, req.options.language)}
+            ]
+            if req.session_id:
+                messages += self.sessions.get(req.session_id)
+            messages.append({"role": "user", "content": req.query})
+
+            stream_tokens = req.mode == "answer"
+            max_steps = req.max_steps or self.default_max_steps
+
+            # ── 3) Agent 루프 ──
+            final: LLMResponse | None = None
+            while True:
+                if time.monotonic() > deadline:
+                    finish = "timeout"
+                    break
+                if steps >= max_steps:
+                    finish = "max_steps"
+                    break
+                steps += 1
+                out = _StreamOutcome()
+                async for ev in self._consume(messages, tools or None, deadline, steps, stream_tokens, out):
+                    yield ev
+                if out.timed_out:
+                    finish = "timeout"
+                    if out.text:
+                        # 생성 중 시간 초과: 지금까지 나온 텍스트를 부분 답변으로 쓴다
+                        final = LLMResponse(content=out.text)
+                    break
+                resp = out.response
+                assert resp is not None
+                usage.add(resp.usage)
+                emitted = out.emitted
+
+                if not resp.tool_calls:
+                    final = resp
+                    break
+
+                if emitted:
+                    yield AgentEvent("answer_reset", {"step": steps})
+                messages.append(_assistant_tool_message(resp.content, resp.tool_calls))
+                for c in resp.tool_calls:
+                    yield AgentEvent(
+                        "tool_call",
+                        {"call_id": c.id, "name": c.name, "arguments": c.arguments, "step": steps},
+                    )
+                results = await self.hub.executor.run(resp.tool_calls, allowed)
+                for r in results:
+                    executions.append(r)
+                    yield AgentEvent(
+                        "tool_result",
+                        {
+                            "call_id": r.call_id,
+                            "server": r.server,
+                            "tool": r.tool,
+                            "status": "ok" if r.ok else "error",
+                            "latency_ms": r.latency_ms,
+                            "preview": r.preview,
+                        },
+                    )
+                    messages.append(
+                        {"role": "tool", "tool_call_id": r.call_id, "content": tool_message_content(r.text, not r.ok)}
+                    )
+
+            # ── 4) 최종 답변 ──
+            if req.mode == "tools_only":
+                answer = None
+            elif final is not None:
+                answer = final.content
+            else:
+                # 한도 도달: 도구 없이 지금까지 결과로 답하게 한다
+                messages.append({"role": "user", "content": FORCE_FINAL})
+                out = _StreamOutcome()
+                final_deadline = time.monotonic() + self.final_grace_s
+                async for ev in self._consume(messages, None, final_deadline, steps + 1, True, out):
+                    yield ev
+                if out.response is not None:
+                    usage.add(out.response.usage)
+                    answer = out.response.content
+                else:
+                    answer = out.text or None
+                    finish = "timeout"
+
+            if req.session_id and answer:
+                self.sessions.append(req.session_id, req.query, answer)
+
+        except Exception as exc:  # noqa: BLE001 - 어떤 오류든 done 으로 마무리
+            log.exception("agent run failed (%s)", request_id)
+            finish = "error"
+            msg = f"{type(exc).__name__}: {exc}"
+            errors.append({"server": None, "message": msg})
+            yield AgentEvent("error", {"server": None, "message": msg, "fatal": True})
+
+        yield final_event()

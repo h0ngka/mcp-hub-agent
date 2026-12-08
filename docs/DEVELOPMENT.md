@@ -1,0 +1,130 @@
+# 개발 가이드
+
+## 1. 환경 준비
+- Python **3.11 이상**이 필요합니다. MCP SDK 요구사항이며, 이 PC의 시스템 Python 3.9로는 실행되지 않습니다.
+- 패키지 관리는 [uv](https://docs.astral.sh/uv/)를 권장합니다.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # uv 설치 (최초 1회)
+cd _mcp-hub-agent
+uv python install 3.12
+uv sync                                            # .venv 생성 + 의존성 설치
+cp .env.example .env                               # 키·토큰 입력
+```
+
+로컬 Qwen은 Ollama로 실행합니다. 현재 `qwen3.6:35b-a3b`가 설치되어 있습니다.
+```bash
+ollama serve                 # 이미 떠 있으면 생략
+ollama list                  # 모델 확인
+```
+
+## 2. 실행
+```bash
+uv run mcp-hub                                   # .env 의 HUB_HOST:HUB_PORT 로 실행
+# 또는
+uv run uvicorn mcp_hub.main:app --host 127.0.0.1 --port 8000
+```
+- Swagger UI는 http://127.0.0.1:8000/docs 에서 엽니다.
+- 상태는 `curl -H "Authorization: Bearer <키>" localhost:8000/v1/servers`로 확인합니다.
+
+## 3. 테스트
+```bash
+uv run pytest                    # 단위 테스트 (가짜 LLM/MCP, 네트워크 불필요)
+uv run pytest -m integration     # 실서버: law·kosis 원격 MCP + 로컬 Qwen E2E
+```
+
+## 4. MCP 서버 추가 방법 (코드 수정 없음)
+1. `config/servers.yaml`에 항목을 추가합니다.
+   ```yaml
+   - id: newsvc                 # 소문자/숫자/_ (‘__’ 금지)
+     name: 새 서비스
+     url: https://example.com/mcp
+     description: "이 서버가 다루는 데이터. 라우터가 이 설명을 보고 서버를 고릅니다"
+     keywords: [키워드1, 키워드2]   # LLM 라우팅이 실패했을 때 쓰는 폴백
+     auth: { type: bearer, token: "${NEWSVC_TOKEN}" }
+     timeout_s: 30
+     max_result_chars: 6000
+   ```
+2. 비밀값은 `.env`에 넣습니다(`NEWSVC_TOKEN=...`).
+3. `POST /v1/admin/servers/reload`를 호출하면 바뀐 서버만 다시 만들어지고 도구 목록을 다시 받아 옵니다.
+4. `GET /v1/tools?server=newsvc`로 반영됐는지 확인합니다.
+
+새 인증 방식(예: OAuth)이 필요하면 `src/mcp_hub/connectors/auth_providers.py`의 `build_headers`와 `registry.AuthConfig.type`에 추가합니다.
+
+## 5. 코드 구조
+```
+src/mcp_hub/
+├─ main.py / __main__.py   FastAPI 앱 생성, lifespan(서버 로드·warm-up)
+├─ settings.py             .env 설정
+├─ schemas.py              API 요청/응답 모델 (외부 Agent 와의 계약)
+├─ hub.py                  레지스트리·클라이언트·카탈로그·LLM·Orchestrator 묶음, reload
+├─ api/                    routes_query(JSON/SSE), routes_tools, routes_admin, deps(인증)
+├─ connectors/             registry(yaml) · client(MCP Streamable HTTP) · catalog(도구 캐시/네임스페이스)
+│                          auth_providers · resilience(서킷브레이커)
+├─ llm/                    base(인터페이스) · openai_compat(Qwen) · textproc(<think>/<tool_call> 보정)
+├─ agent/                  orchestrator(루프) · router(서버 선택) · executor(병렬 실행) · prompts · events
+└─ output/                 aggregator(JSON) · sse
+```
+
+처리 흐름은 다음과 같습니다.
+```
+QueryRequest → Orchestrator.run()
+  ├─ Router: 질문 → 서버 선택 (Qwen JSON 응답 → 실패하면 키워드 → 그래도 없으면 전체)
+  ├─ ToolCatalog.get_tools(선택 서버): 그 서버들의 도구만 Qwen 에 노출 ({server}__{tool})
+  ├─ loop: Qwen stream → tool_calls 면 ToolExecutor 로 병렬 실행 → 결과를 messages 에 추가
+  │        tool_calls 없으면 최종 답변
+  └─ AgentEvent 스트림 → (stream=true) SSE 그대로 / (stream=false) aggregator 가 done 이벤트로 JSON 생성
+```
+
+## 6. 계획(PLAN.md) 대비 구현 메모
+| 항목 | 구현 결정 |
+|---|---|
+| MCP 연결 | 서버별 세션을 계속 유지하지 않고, **작업마다 연결하고 initialize** 합니다. Vercel처럼 stateless인 서버의 세션 만료 문제와 anyio 태스크 수명 문제를 피하기 위해서입니다. 도구 목록은 TTL(기본 600초)로 캐시하므로 연결 비용은 도구 호출에만 듭니다 |
+| 로깅 | structlog 대신 표준 `logging`을 씁니다(의존성 최소화) |
+| Rate limit, Redis, OAuth, MCP 게이트웨이 | 아직 구현하지 않았습니다(P5 일부, P6, P7) |
+
+## 7. 자격증명 메모
+- `.env` 값은 시작할 때 OS 환경변수로 올라가고, `servers.yaml`의 `${VAR}` 치환에 쓰입니다.
+- law: `LAW_OC`를 `law_oc` 헤더로 보냅니다. 다만 키가 없거나 잘못돼도 서버가 똑같이 응답하므로(서버 쪽 기본 키로 추정) 실제로 적용되는지는 확인하지 못했습니다.
+- bill: `BILL_MCP_URL`(호환용 개인 링크)이 비어 있으면 `missing_credentials` 상태로 비활성됩니다. `/v1/servers`에는 URL의 긴 경로 조각과 쿼리를 `***`로 가려서 보여줍니다.
+
+## 8. 진행 현황
+| Phase | 상태 |
+|---|---|
+| P0 기반 | ✅ |
+| P1 MCP Layer (registry, client, catalog, auth: none/header/bearer, 서킷브레이커) | ✅ law·kosis 실서버 확인 |
+| P2 LLM Adapter (OpenAI 호환, 스트리밍, tool-call 보정) | ✅ 로컬 qwen3.6:35b-a3b 확인 |
+| P3 Orchestrator | ✅ |
+| P4 Output (JSON/SSE, 연결 끊김 시 취소) | ✅ |
+| P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
+| P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
+| P7 확장 | ⬜ |
+
+### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
+- 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)
+- SSE 실제 질의:
+
+| 질의 | 라우팅 | 도구 호출 | 소요 | 결과 |
+|---|---|---|---|---|
+| 제22대 전세사기 피해자 지원 법률안 현황 | bill | search_bills ×2 (정식 법률명 포함) | 26초 | 계류 법안 번호까지 정확히 답함 (1차 때는 123초 걸려 "법안 없음"으로 오답) |
+| 최근 5년 합계출산율 추이 | kosis | 3회 | 16초 (1차 99초) | 정상 |
+| 근로기준법 제60조 요약 | law | 2회 | 9초 (1차 15초) | 정상 |
+| 청년 실업률 + 청년고용 법률안 | kosis + bill | 6회 | 229초 | bill `explore_issue`가 90초를 두 번 넘김 → 시간 제한이 작동해 모은 결과로 마무리(`finish_reason: timeout`) |
+
+### 2차에서 고친 것
+- **로그 토큰 노출**: httpx가 INFO 로그에 개인 링크 URL을 통째로 남겼습니다. 이 로그를 WARNING으로 올리고, URL 경로 안의 긴 토큰을 `***`로 바꾸는 `RedactSecrets` 필터를 넣었습니다.
+- **Agent 시간 제한 누락**: 180초 제한을 단계와 단계 사이에서만 검사하고 있어서, Qwen 생성이 끝나지 않으면 요청이 무한정 걸렸습니다(Ollama까지 멈춤). 이제 스트리밍 중에도 검사하고, 제한을 넘기면 그때까지 모은 결과로 마무리합니다. 마무리 답변에는 90초를 따로 줍니다.
+- **Qwen 생각 모드**: qwen3.6은 "1+1"에도 생각 토큰을 수백 개 씁니다. `reasoning_effort: none`이 기본값이 되었고 `LLM_MAX_TOKENS`(4096) 상한을 넣었습니다.
+- **검색 품질**:
+  - 결과가 0건이면 다른 표현으로 다시 찾고, 도구가 "완전성 주장이 아님"이라고 밝히면 없다고 단정하지 않도록 프롬프트 규칙을 넣었습니다.
+  - 시간 초과된 호출을 같은 인자로 반복하지 않도록 했습니다.
+  - 서버별 검색 요령을 적는 `agent_hint` 항목을 새로 만들었습니다(bill에는 정식 법률명으로 검색하라는 요령과 explore_issue 사용 범위를 적음).
+- `.env` 값이 `servers.yaml`의 `${VAR}`에 전달되지 않던 버그를 고쳤습니다.
+
+### 관찰된 점과 개선 후보
+- bill의 `explore_issue`와 `start_research`는 1분 넘게 걸리기도 합니다. 넓은 주제에는 search_bills를 쓰도록 힌트를 넣었습니다. `start_research`는 비동기 조사 작업이므로, 나중에 진행 상태를 확인하며 기다리는 흐름을 지원할 수 있습니다.
+- 외부 Agent 쪽 HTTP 타임아웃은 300초 이상으로 잡거나 `stream: true`를 쓰는 것이 좋습니다.
+- 생각 모드를 켜면(`LLM_REASONING_EFFORT=low` 이상) 복잡한 질의의 품질이 오를 수 있지만 훨씬 느려집니다.
+
+### 검증 기록 1차 (생각 모드 켬, 참고용)
+- 합계출산율 JSON: 99초 / 6단계, 근로기준법 SSE: 15초, 이벤트 순서와 token·`done.answer` 일치 확인, 인증·reload·직접 호출 정상.

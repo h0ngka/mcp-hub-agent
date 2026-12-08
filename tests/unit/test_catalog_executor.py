@@ -1,0 +1,58 @@
+from mcp_hub.agent.executor import ToolExecutor, truncate
+from mcp_hub.connectors.catalog import ToolCatalog, clean_schema, split_qualified, to_openai_tools
+from mcp_hub.llm.base import ToolCall
+from tests.fakes import FakeMCPClient
+
+
+async def test_catalog_namespaces_and_errors():
+    now = [0.0]
+    cat = ToolCatalog(ttl_s=10, clock=lambda: now[0])
+    law = FakeMCPClient("law", {"search_law": "r"})
+    bad = FakeMCPClient("bad", {"x": "r"}, fail=True)
+    cat.set_sources({"law": law, "bad": bad})
+
+    entries, errors = await cat.get_tools(["law", "bad", "ghost"])
+    assert [e.qualified_name for e in entries] == ["law__search_law"]
+    assert errors == {"bad": "connection refused", "ghost": "unknown server"}
+    assert cat.cached_count("law") == 1
+
+    law._tools["get_law_text"] = "t"
+    entries, _ = await cat.get_tools(["law"])
+    assert len(entries) == 1  # 캐시 사용
+    now[0] = 11
+    entries, _ = await cat.get_tools(["law"])
+    assert len(entries) == 2  # TTL 만료 후 갱신
+
+
+def test_schema_and_openai_tools():
+    schema = {"$schema": "x", "type": "object", "additionalProperties": False, "properties": {"q": {"type": "string"}}}
+    assert clean_schema(schema) == {"type": "object", "properties": {"q": {"type": "string"}}}
+    assert clean_schema(None) == {"type": "object", "properties": {}}
+    assert split_qualified("law__search_law") == ("law", "search_law")
+    assert split_qualified("a__b__c") == ("a", "b__c")
+
+
+async def test_executor_parallel_and_guards():
+    law = FakeMCPClient("law", {"search_law": "결과" * 10})
+    down = FakeMCPClient("down", {"t": "x"}, fail=True)
+    ex = ToolExecutor({"law": law, "down": down}, {"law": 5})
+    allowed = {"law__search_law", "down__t"}
+    calls = [
+        ToolCall("1", "law__search_law", {"query": "근로기준법"}),
+        ToolCall("2", "law__not_exposed", {}),
+        ToolCall("3", "down__t", {}),
+        ToolCall("4", "noseparator", {}),
+        ToolCall("5", "law__search_law", {}, parse_error="invalid JSON"),
+    ]
+    r = await ex.run(calls, allowed)
+    assert r[0].ok and r[0].text.startswith("결과결과결") and "생략" in r[0].text
+    assert not r[1].ok and r[1].error == "tool not exposed"
+    assert not r[2].ok and "connection refused" in r[2].error
+    assert not r[3].ok and r[3].error == "unknown tool"
+    assert not r[4].ok and "인자 오류" in r[4].text
+    assert law.calls == [("search_law", {"query": "근로기준법"})]
+
+
+def test_truncate():
+    assert truncate("abc", 10) == "abc"
+    assert truncate("abcdef", 3).startswith("abc\n…")
