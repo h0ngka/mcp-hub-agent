@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     catalog_ttl_s: float = 600  # env: CATALOG_TTL_S — 도구 목록 캐시 유효 시간(초)
     log_level: str = "INFO"  # env: LOG_LEVEL
 
+    # MCP 게이트웨이 (Hub 자체를 MCP 서버로 노출, POST /mcp)
+    gateway_enabled: bool = True  # env: GATEWAY_ENABLED
+    gateway_expose_ask: bool = True  # env: GATEWAY_EXPOSE_ASK — ask_public_data(Qwen Agent) 도구
+    gateway_expose_tools: bool = True  # env: GATEWAY_EXPOSE_TOOLS — {server}__{tool} 원본 도구 중계
+
     def api_key_map(self) -> dict[str, str]:
         """{api_key: client_name}"""
         result: dict[str, str] = {}

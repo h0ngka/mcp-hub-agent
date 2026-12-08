@@ -81,7 +81,7 @@ QueryRequest → Orchestrator.run()
 |---|---|
 | MCP 연결 | 서버별 세션을 계속 유지하지 않고, **작업마다 연결하고 initialize** 합니다. Vercel처럼 stateless인 서버의 세션 만료 문제와 anyio 태스크 수명 문제를 피하기 위해서입니다. 도구 목록은 TTL(기본 600초)로 캐시하므로 연결 비용은 도구 호출에만 듭니다 |
 | 로깅 | structlog 대신 표준 `logging`을 씁니다(의존성 최소화) |
-| Rate limit, Redis, OAuth, MCP 게이트웨이 | 아직 구현하지 않았습니다(P5 일부, P6, P7) |
+| Rate limit, Redis, OAuth, Docker | 아직 구현하지 않았습니다(P5 일부, P6, P7 일부) |
 
 ## 7. 자격증명 메모
 - `.env` 값은 시작할 때 OS 환경변수로 올라가고, `servers.yaml`의 `${VAR}` 치환에 쓰입니다.
@@ -98,7 +98,7 @@ QueryRequest → Orchestrator.run()
 | P4 Output (JSON/SSE, 연결 끊김 시 취소) | ✅ |
 | P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
-| P7 확장 | ⬜ |
+| P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
 
 ### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
 - 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)
@@ -132,6 +132,17 @@ QueryRequest → Orchestrator.run()
 | 정식 명칭으로 찾아도 0건 | 원인은 Qwen이 **띄어쓰기를 지운 것**("청년고용촉진특별법" 0건, "청년고용촉진 특별법" 10건). bill `agent_hint`에 띄어쓰기 유지 규칙 추가 | 제22대 개정안 10건, 소관 위원회, 소위 대안 의결까지 답함 |
 
 남은 문제: 서버 3개를 쓰는 복합 질의("청년 실업률 + 청년고용 법률안")는 6단계 한도에 걸리기 쉽습니다. 이번 실행에서는 KOSIS 조회 1회가 45초를 넘겨 통계 수치가 빠졌고, `explore_issue`(75초)도 힌트를 무시하고 호출됐습니다. 실행할 때마다 결과가 달라집니다.
+
+### 검증 기록 5차 (2026-12-08, P7 MCP 게이트웨이)
+- 구현: `src/mcp_hub/gateway.py`. MCP SDK 저수준 `Server`와 `StreamableHTTPSessionManager`(stateless)를 FastAPI의 `/mcp` 경로에 연결했습니다. Hub API Key로 인증합니다.
+- 단위 테스트 8개(`tests/unit/test_gateway.py`): 실제 MCP 클라이언트로 ASGI 앱에 접속해 도구 목록, 중계, `ask_public_data`, 노출 설정, 401, 진행 알림을 확인했습니다. 전체 단위 테스트는 46개 통과입니다.
+- 실서버(HTTP, 원격 MCP와 Qwen 연결 상태):
+  - initialize: `mcp-hub-agent 0.1.0`, protocol 2025-11-25
+  - 도구 34개(ask 1, law 10, kosis 10, bill 13)
+  - 중계: `law__search_law` 0.3초, `bill__search_bills` 0.7초
+  - `ask_public_data`(근로기준법 제60조): 3~10초에 근거와 함께 답변
+  - 키가 없으면 401
+- 고친 것: 진행 알림에 `related_request_id`를 지정하지 않으면 stateless 모드에서 알림이 버려졌습니다. 이제 해당 요청의 응답 스트림으로 보냅니다.
 
 ### 검증 기록 4차 (2026-12-08, 복합 질의 개선)
 적용한 것:

@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from starlette.routing import Route
 
 from . import __version__
 from .api import routes_admin, routes_query, routes_tools
+from .gateway import create_gateway
 from .hub import Hub
 from .llm.base import LLMClient
 from .llm.openai_compat import OpenAICompatLLM
@@ -71,7 +74,10 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, warm_up
         if hub is None:
             await app.state.hub.start()
         task = asyncio.create_task(app.state.hub.warm_up()) if warm_up else None
-        yield
+        async with contextlib.AsyncExitStack() as stack:
+            if gateway_manager is not None:
+                await stack.enter_async_context(gateway_manager.run())
+            yield
         if task and not task.done():
             task.cancel()
 
@@ -85,6 +91,17 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, warm_up
     app.include_router(routes_admin.router)
     app.include_router(routes_query.router)
     app.include_router(routes_tools.router)
+
+    # MCP 게이트웨이: Hub 자체를 MCP 서버로 노출 (POST /mcp, Streamable HTTP)
+    gateway_manager = None
+    if settings.gateway_enabled:
+        gateway_manager, gateway_asgi = create_gateway(
+            get_hub=lambda: app.state.hub,
+            get_api_keys=lambda: app.state.api_keys,
+            expose_ask=settings.gateway_expose_ask,
+            expose_tools=settings.gateway_expose_tools,
+        )
+        app.router.routes.append(Route("/mcp", endpoint=gateway_asgi, methods=["GET", "POST", "DELETE"]))
     return app
 
 

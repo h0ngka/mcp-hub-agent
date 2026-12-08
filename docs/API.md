@@ -165,7 +165,44 @@ with httpx.stream("POST", "http://127.0.0.1:8000/v1/query",
                 print("\n\n[출처]", data["sources"])
 ```
 
-## 4. 외부 Agent별 연동 요령
-- **Claude / Gemini (function calling)**: `/v1/query`를 도구 하나(`ask_public_data(query, servers?)`)로 등록하고, 응답의 `answer`와 `sources`를 사용합니다.
+## 4. MCP 게이트웨이 (`/mcp`)
+Hub 자체가 MCP 서버(Streamable HTTP, stateless)로도 동작합니다. MCP를 지원하는 클라이언트는 REST 대신 이 주소를 커넥터로 등록하면 됩니다.
+
+- 주소: `http://127.0.0.1:8000/mcp`
+- 인증: REST와 같은 Hub API Key를 `Authorization: Bearer <키>` 헤더로 보냅니다(`X-API-Key`도 허용). 키가 없거나 틀리면 401입니다.
+- 노출 도구:
+
+| 도구 | 설명 | 끄는 설정 |
+|---|---|---|
+| `ask_public_data(query, servers?, mode?)` | Hub의 Qwen Agent가 서버 선택, 도구 호출, 답변 작성까지 처리합니다(`/v1/query`와 같음). 결과 텍스트는 답변 뒤에 근거 도구 호출 목록이 붙고, `structuredContent`에는 `/v1/query`의 JSON 응답 전체가 들어갑니다. 클라이언트가 `progressToken`을 보내면 진행 알림(`route`, `tool_call`, `tool_result`)을 보냅니다 | `GATEWAY_EXPOSE_ASK=false` |
+| `{server}__{tool}` (현재 33개) | 등록된 MCP 서버의 원본 도구를 그대로 중계합니다. 외부 Agent가 직접 고릅니다 | `GATEWAY_EXPOSE_TOOLS=false` |
+
+게이트웨이 전체를 끄려면 `GATEWAY_ENABLED=false`로 설정합니다.
+
+클라이언트 등록 예 (Claude Code):
+```bash
+claude mcp add --transport http public-data http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <HUB_API_KEY>"
+```
+
+Python (MCP SDK):
+```python
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+async with httpx.AsyncClient(headers={"Authorization": "Bearer <HUB_API_KEY>"}, timeout=httpx.Timeout(30, read=400)) as http:
+    async with streamable_http_client("http://127.0.0.1:8000/mcp", http_client=http) as (r, w, _):
+        async with ClientSession(r, w) as s:
+            await s.initialize()
+            res = await s.call_tool("ask_public_data", {"query": "근로기준법 제60조 요약"})
+            print(res.content[0].text)
+```
+
+`ask_public_data`는 수십 초에서 수 분이 걸릴 수 있습니다. 클라이언트의 도구 호출 타임아웃을 넉넉하게 잡으세요.
+
+## 5. 외부 Agent별 연동 요령
+- **MCP를 지원하는 클라이언트 (Claude Desktop/Code, Gemini CLI 등)**: `/mcp`를 커넥터로 등록합니다(위 4절). 별도 코드가 필요 없습니다.
+- **Claude / Gemini API (function calling)**: `/v1/query`를 도구 하나(`ask_public_data(query, servers?)`)로 등록하고, 응답의 `answer`와 `sources`를 사용합니다.
 - **외부 Agent가 직접 추론하려는 경우**: `mode: "tools_only"`로 원자료만 받거나, `/v1/tools`와 `/v1/tools/call`로 도구를 직접 다룹니다.
 - **채팅 UI(모두의 AI 등)**: `stream: true`로 받아 `token`을 화면에 이어 붙이고, `answer_reset`을 받으면 지우고, `done`에서 출처를 표시합니다.

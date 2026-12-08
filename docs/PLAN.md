@@ -253,7 +253,7 @@ SERVERS_CONFIG=config/servers.yaml
 | **P4 Output** | aggregator(JSON), SSE 인코더, `/v1/query` 두 모드, disconnect 취소 | 같은 질의에 JSON과 SSE 결과가 일치 |
 | **P5 보안·운영** | API Key 인증, rate limit, admin reload, 서킷브레이커 상태 노출 | 키가 없으면 401, reload 후 새 서버가 반영됨 |
 | **P6 bill 서버** | 개인 연결 토큰으로 연결 → 이후 OAuth provider | bill 도구 목록 조회와 호출 성공 |
-| **P7 확장(선택)** | MCP 게이트웨이(`/mcp`), session 히스토리, Redis 캐시, Docker | Claude Desktop에서 Hub에 MCP로 연결 |
+| **P7 확장(선택)** | MCP 게이트웨이(`/mcp`) ✅, session 히스토리(인메모리 ✅), Redis 캐시, Docker | MCP 클라이언트로 Hub에 연결 ✅ |
 
 ## 12. 검증 방법
 1. **단위**: `pytest`로 registry 파싱, catalog 변환, tool-call 파서, aggregator, SSE 인코딩을 검증한다(`respx`/fake LLM 사용).

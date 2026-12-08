@@ -24,8 +24,10 @@ src/mcp_hub/
   api/         routes_query(JSON/SSE) · routes_tools · routes_admin · deps(인증)
   output/      aggregator(JSON) · sse
   hub.py       구성요소 묶음, reload
+  gateway.py   MCP 게이트웨이: Hub 자체를 MCP 서버로 노출 (/mcp, ask_public_data + {server}__{tool} 중계)
 ```
 
+- 외부 진입점은 REST(`/v1/query` 등)와 MCP 게이트웨이(`/mcp`) 두 가지이고, 둘 다 같은 Hub/Orchestrator를 씁니다. 인증도 같은 Hub API Key입니다.
 - 처리 흐름: Orchestrator가 `AgentEvent` 스트림을 냅니다. SSE는 이 스트림을 그대로 보내고, JSON은 `done` 이벤트를 집계해 만듭니다. 두 응답 방식의 로직이 따로 갈라지지 않게 유지합니다.
 - 상세 설계는 `docs/PLAN.md`, API 계약은 `docs/API.md`, 설치·운영·진행 현황은 `docs/DEVELOPMENT.md`에 있습니다.
 
