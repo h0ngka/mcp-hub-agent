@@ -56,6 +56,31 @@ class SessionStore:
             self._data.popitem(last=False)
 
 
+DUPLICATE = "duplicate call"
+
+
+def _call_key(call: ToolCall) -> str:
+    return call.name + "|" + json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)
+
+
+def _duplicate_execution(call: ToolCall, first_call_id: str) -> ToolExecution:
+    server, _, tool = call.name.partition("__")
+    return ToolExecution(
+        call_id=call.id,
+        qualified_name=call.name,
+        server=server,
+        tool=tool,
+        arguments=call.arguments,
+        ok=False,
+        text=(
+            f"이 요청에서 같은 도구를 같은 인자로 이미 호출했습니다(call_id {first_call_id}). 결과는 앞의 도구 결과와 같습니다. "
+            "검색어·정식 명칭·기간 등 인자를 바꾸거나 다른 도구를 쓰고, 더 찾을 방법이 없으면 지금까지의 결과로 답하세요."
+        ),
+        latency_ms=0,
+        error=DUPLICATE,
+    )
+
+
 class _StreamOutcome:
     def __init__(self) -> None:
         self.response: LLMResponse | None = None
@@ -163,7 +188,9 @@ class Orchestrator:
                         for e in executions
                     ],
                     "sources": [
-                        {"server": e.server, "tool": e.tool, "arguments": e.arguments} for e in executions if e.ok
+                        {"server": e.server, "tool": e.tool, "arguments": e.arguments}
+                        for e in executions
+                        if e.ok and e.error != DUPLICATE
                     ],
                     "errors": errors,
                     "usage": {
@@ -214,6 +241,7 @@ class Orchestrator:
 
             # ── 3) Agent 루프 ──
             final: LLMResponse | None = None
+            seen_calls: dict[str, str] = {}  # 호출 키 → 처음 호출한 call_id
             while True:
                 if time.monotonic() > deadline:
                     finish = "timeout"
@@ -248,7 +276,17 @@ class Orchestrator:
                         "tool_call",
                         {"call_id": c.id, "name": c.name, "arguments": c.arguments, "step": steps},
                     )
-                results = await self.hub.executor.run(resp.tool_calls, allowed)
+                # 같은 도구·같은 인자 재호출은 실제로 실행하지 않고 안내만 돌려준다
+                fresh, dup_of = [], {}
+                for c in resp.tool_calls:
+                    key = _call_key(c)
+                    if key in seen_calls:
+                        dup_of[c.id] = seen_calls[key]
+                    else:
+                        seen_calls[key] = c.id
+                        fresh.append(c)
+                done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed)}
+                results = [done_map[c.id] if c.id in done_map else _duplicate_execution(c, dup_of[c.id]) for c in resp.tool_calls]
                 for r in results:
                     executions.append(r)
                     yield AgentEvent(

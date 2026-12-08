@@ -217,3 +217,24 @@ def test_log_redaction():
     rec = logging.LogRecord("x", logging.INFO, "", 0, "GET https://mcp.gomdori.app/law?oc=myoc123&q=1 failed", None, None)
     RedactSecrets().filter(rec)
     assert rec.getMessage() == "GET https://mcp.gomdori.app/law?oc=***&q=1 failed"
+
+
+async def test_duplicate_tool_call_is_not_executed_again():
+    from mcp_hub.llm.base import LLMResponse, ToolCall, Usage
+
+    same = {"query": "청년고용특별법"}
+    llm = FakeLLM(
+        [
+            tool_step("law__search_law", same, "c1"),
+            LLMResponse(content="", tool_calls=[ToolCall("c2", "law__search_law", dict(same))], usage=Usage()),
+            text_step("끝"),
+        ]
+    )
+    hub = make_hub(llm)
+    events = await collect(hub, QueryRequest(query="q"))
+    done = events[-1].data
+    assert hub.clients["law"].calls == [("search_law", same)]  # 실제 호출은 한 번
+    assert [t["error"] for t in done["tool_calls"]] == [None, "duplicate call"]
+    assert len(done["sources"]) == 1
+    dup_msg = llm.stream_calls[2]["messages"][-1]
+    assert dup_msg["role"] == "tool" and "이미 호출" in dup_msg["content"]
