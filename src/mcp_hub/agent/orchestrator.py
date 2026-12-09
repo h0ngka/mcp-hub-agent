@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Protocol
 
 from ..connectors.catalog import ToolEntry, to_openai_tools
 from ..connectors.registry import ServerConfig
+from ..connectors.session_pool import RequestSessions
 from ..llm.base import LLMClient, LLMResponse, TextDelta, ToolCall, Usage
 from ..schemas import QueryRequest
 from .events import AgentEvent
@@ -250,6 +251,8 @@ class Orchestrator:
 
         yield AgentEvent("start", {"request_id": request_id})
 
+        # per_request 서버의 MCP 세션은 이 요청 안에서만 산다. 어떻게 끝나든 done 보다 먼저 닫는다
+        sessions = RequestSessions()
         try:
             # ── 1) 라우팅 ──
             available = self.hub.available_servers()
@@ -351,7 +354,7 @@ class Orchestrator:
                         seen_calls[key] = seen_calls[loose] = c.id
                         call_counts[c.name] = call_counts.get(c.name, 0) + 1
                         fresh.append(c)
-                done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed)}
+                done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed, sessions)}
                 results = [
                     done_map[c.id]
                     if c.id in done_map
@@ -420,5 +423,8 @@ class Orchestrator:
             msg = f"{type(exc).__name__}: {exc}"
             errors.append({"server": None, "message": msg})
             yield AgentEvent("error", {"server": None, "message": msg, "fatal": True})
+        finally:
+            # 소비자가 중간에 멈춰 제너레이터가 닫힐 때(GeneratorExit)도 여기서 await 만 하고 yield 하지 않는다
+            await sessions.aclose()
 
         yield final_event()

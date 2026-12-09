@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from ..connectors.catalog import split_qualified
 from ..connectors.client import MCPCallError, ToolResult
+from ..connectors.session_pool import RequestSessions
 from ..llm.base import ToolCall
 
 PREVIEW_CHARS = 300
@@ -20,6 +21,8 @@ class ToolCaller(Protocol):
     def available(self) -> bool: ...
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult: ...
+
+    def open_session(self) -> Any: ...
 
 
 @dataclass
@@ -73,14 +76,17 @@ class ToolExecutor:
         max_result_chars: dict[str, int] | None = None,
         result_hints: dict[str, Any] | None = None,
         result_drop_fields: dict[str, list[str]] | None = None,
+        per_request_servers: set[str] | None = None,
     ):
         self.clients = clients
+        # session_mode: per_request 서버: 한 요청 안에서 같은 MCP 세션을 공유한다
+        self.per_request_servers = per_request_servers or set()
         self.max_result_chars = max_result_chars or {}
         self.result_drop_fields = {sid: frozenset(f) for sid, f in (result_drop_fields or {}).items() if f}
         # {server_id: callable(tool_name, result_text) -> list[str]}
         self.result_hints = result_hints or {}
 
-    async def _one(self, call: ToolCall, allowed: set[str]) -> ToolExecution:
+    async def _one(self, call: ToolCall, allowed: set[str], sessions: RequestSessions | None = None) -> ToolExecution:
         started = time.monotonic()
 
         def done(server: str, tool: str, ok: bool, text: str, error: str | None = None) -> ToolExecution:
@@ -108,7 +114,10 @@ class ToolExecutor:
         if client is None or not client.available:
             return done(server, tool, False, f"서버 {server} 를 현재 사용할 수 없습니다.", "server unavailable")
         try:
-            result = await client.call_tool(tool, call.arguments)
+            if sessions is not None and server in self.per_request_servers:
+                result = await sessions.call(server, client.open_session, tool, call.arguments)
+            else:
+                result = await client.call_tool(tool, call.arguments)
         except MCPCallError as exc:
             return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc))
         text = result.text or "(빈 결과)"
@@ -124,5 +133,8 @@ class ToolExecutor:
             return done(server, tool, False, text, text[:300])
         return done(server, tool, True, text)
 
-    async def run(self, calls: list[ToolCall], allowed: set[str]) -> list[ToolExecution]:
-        return list(await asyncio.gather(*(self._one(c, allowed) for c in calls)))
+    async def run(
+        self, calls: list[ToolCall], allowed: set[str], sessions: RequestSessions | None = None
+    ) -> list[ToolExecution]:
+        # 같은 세션 호출은 RequestSessions 가 서버별 큐로 순서대로 처리한다
+        return list(await asyncio.gather(*(self._one(c, allowed, sessions) for c in calls)))

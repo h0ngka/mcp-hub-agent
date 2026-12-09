@@ -341,3 +341,66 @@ async def test_tool_call_limit_per_request():
     assert [t["error"] for t in done["tool_calls"]] == [None, None, "call limit"]
     limit_msg = next(m for m in llm.stream_calls[3]["messages"] if m.get("tool_call_id") == "c3")
     assert "2회" in limit_msg["content"] and "지금까지의 결과" in limit_msg["content"]
+
+
+def make_library_hub(llm, **settings_kw):
+    hub = make_hub(llm, **settings_kw)
+    lib = FakeMCPClient("library", {"browser_click": "클릭됨"})
+    lib.config = ServerConfig(id="library", name="library", url="https://x", description="도서관", keywords=["도서관"], session_mode="per_request")
+    lib.health = ServerHealth(status="healthy", instructions="library 사용법")
+    lib.breaker = CircuitBreaker()
+    hub.clients["library"] = lib
+    hub.catalog.set_sources(hub.clients)
+    hub._executor = ToolExecutor(hub.clients, per_request_servers={"library"})
+    return hub, lib
+
+
+def _library_req():
+    return QueryRequest(query="도서관 책 예약", servers=["library"])
+
+
+async def test_orchestrator_closes_request_session_on_done():
+    llm = FakeLLM([
+        tool_step("library__browser_click", {"ref": "a"}, "c1"),
+        tool_step("library__browser_click", {"ref": "b"}, "c2"),
+        text_step("완료"),
+    ])
+    hub, lib = make_library_hub(llm)
+    seen_closed_at_done = []
+    async for ev in hub.orchestrator.run(_library_req(), request_id="r"):
+        if ev.type == "done":
+            seen_closed_at_done.append(lib.closed)
+    assert lib.opened == 1 and lib.closed == 1 and lib.direct_calls == 0
+    assert len(lib.session_calls) == 2
+    assert seen_closed_at_done == [1]  # done 이전에 이미 닫혔다
+
+
+async def test_orchestrator_closes_request_session_when_consumer_stops_early():
+    llm = FakeLLM([tool_step("library__browser_click", {"ref": "a"}), text_step("완료")])
+    hub, lib = make_library_hub(llm)
+    gen = hub.orchestrator.run(_library_req(), request_id="r")
+    async for ev in gen:
+        if ev.type == "tool_result":
+            break
+    await gen.aclose()
+    assert lib.opened == 1 and lib.closed == 1
+
+
+async def test_orchestrator_closes_request_session_on_timeout():
+    import asyncio
+
+    llm = FakeLLM([tool_step("library__browser_click", {"ref": "a"}), text_step("unused"), text_step("마무리")])
+    hub, lib = make_library_hub(llm)
+    lib.session_delay = 0.2
+    hub.orchestrator.timeout_s = 0.1
+    events = await asyncio.wait_for(collect(hub, _library_req()), timeout=5)
+    assert events[-1].data["finish_reason"] == "timeout"
+    assert lib.opened == 1 and lib.closed == 1
+
+
+async def test_orchestrator_closes_request_session_on_exception():
+    llm = FakeLLM([tool_step("library__browser_click", {"ref": "a"})])  # 두 번째 LLM 호출에서 IndexError
+    hub, lib = make_library_hub(llm)
+    events = await collect(hub, _library_req())
+    assert events[-1].data["finish_reason"] == "error"
+    assert lib.opened == 1 and lib.closed == 1

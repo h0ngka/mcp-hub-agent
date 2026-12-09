@@ -1,6 +1,7 @@
 import json
 
 from mcp_hub.agent.executor import ToolExecutor, truncate
+from mcp_hub.connectors.session_pool import RequestSessions
 from mcp_hub.connectors.catalog import ToolCatalog, clean_schema, split_qualified, to_openai_tools
 from mcp_hub.llm.base import ToolCall
 from tests.fakes import FakeMCPClient
@@ -103,3 +104,51 @@ async def test_drop_fields_leaves_non_json_text_alone():
 def test_truncate_message_does_not_push_requery():
     msg = truncate("가" * 50, 10)
     assert "생략" in msg and "다시 조회하세요" not in msg
+
+
+async def test_executor_per_request_server_uses_shared_session():
+    lib = FakeMCPClient("library", {"browser_click": "클릭됨"})
+    ex = ToolExecutor({"library": lib}, per_request_servers={"library"})
+    sessions = RequestSessions()
+    try:
+        for i in range(2):
+            r = await ex.run([ToolCall(str(i), "library__browser_click", {})], {"library__browser_click"}, sessions)
+            assert r[0].ok and r[0].text == "클릭됨"
+    finally:
+        await sessions.aclose()
+    assert lib.opened == 1 and lib.closed == 1 and lib.direct_calls == 0
+    assert len(lib.session_calls) == 2
+
+
+async def test_executor_per_call_server_unchanged_with_sessions():
+    law = FakeMCPClient("law", {"search_law": "r"})
+    lib = FakeMCPClient("library", {"t": "x"})
+    ex = ToolExecutor({"law": law, "library": lib}, per_request_servers={"library"})
+    sessions = RequestSessions()
+    try:
+        await ex.run([ToolCall("1", "law__search_law", {})], {"law__search_law"}, sessions)
+    finally:
+        await sessions.aclose()
+    assert law.direct_calls == 1 and law.opened == 0 and lib.opened == 0
+
+
+async def test_executor_per_request_without_sessions_falls_back_to_per_call():
+    lib = FakeMCPClient("library", {"t": "x"})
+    ex = ToolExecutor({"library": lib}, per_request_servers={"library"})
+    r = await ex.run([ToolCall("1", "library__t", {})], {"library__t"})
+    assert r[0].ok and lib.direct_calls == 1 and lib.opened == 0
+
+
+async def test_executor_same_session_calls_run_one_at_a_time():
+    lib = FakeMCPClient("library", {"browser_click": "ok"})
+    lib.session_delay = 0.02
+    ex = ToolExecutor({"library": lib}, per_request_servers={"library"})
+    sessions = RequestSessions()
+    try:
+        calls = [ToolCall("1", "library__browser_click", {"ref": "a"}), ToolCall("2", "library__browser_click", {"ref": "b"})]
+        r = await ex.run(calls, {"library__browser_click"}, sessions)
+    finally:
+        await sessions.aclose()
+    assert [x.ok for x in r] == [True, True]
+    assert lib.max_concurrent == 1
+    assert [a for _, a in lib.session_calls] == [{"ref": "a"}, {"ref": "b"}]

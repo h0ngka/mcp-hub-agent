@@ -86,6 +86,7 @@ class Hub:
             {sid: c.config.max_result_chars for sid, c in new.items()},
             {sid: c.config.hints_for for sid, c in new.items() if c.config.result_hints},
             {sid: c.config.result_drop_fields for sid, c in new.items() if c.config.result_drop_fields},
+            {sid for sid, c in new.items() if c.config.session_mode == "per_request"},
         )
         return changes
 

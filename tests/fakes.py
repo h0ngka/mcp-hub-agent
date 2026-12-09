@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 
 from mcp_hub.connectors.client import MCPCallError, ToolInfo, ToolResult
@@ -56,7 +58,17 @@ class FakeMCPClient:
         self._tools = tools  # name -> canned result text
         self.fail = fail
         self._available = available
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict]] = []  # call_tool 직접 호출(per_call)
+        self.session_calls: list[tuple[str, dict]] = []  # open_session 으로 연 공유 세션 안의 호출
+        self.opened = 0
+        self.closed = 0
+        self.session_delay = 0.0  # 공유 세션 호출 한 건이 걸리는 시간
+        self.max_concurrent = 0  # 공유 세션 안에서 동시에 실행된 호출 수의 최댓값
+        self._running = 0
+
+    @property
+    def direct_calls(self) -> int:
+        return len(self.calls)
 
     @property
     def available(self) -> bool:
@@ -72,3 +84,27 @@ class FakeMCPClient:
         if self.fail:
             raise MCPCallError("connection refused")
         return ToolResult(text=self._tools[name])
+
+    @asynccontextmanager
+    async def open_session(self):
+        self.opened += 1
+        client = self
+
+        class _Session:
+            async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
+                client.session_calls.append((name, arguments))
+                client._running += 1
+                client.max_concurrent = max(client.max_concurrent, client._running)
+                try:
+                    if client.session_delay:
+                        await asyncio.sleep(client.session_delay)
+                finally:
+                    client._running -= 1
+                if client.fail:
+                    raise MCPCallError("connection refused")
+                return ToolResult(text=client._tools[name])
+
+        try:
+            yield _Session()
+        finally:
+            self.closed += 1
