@@ -108,7 +108,8 @@ QueryRequest → Orchestrator.run()
 - `.env` 값은 시작할 때 OS 환경변수로 올라가고, `servers.yaml`의 `${VAR}` 치환에 쓰입니다.
 - law: `LAW_OC`를 URL 쿼리 `?oc=`로 보냅니다(`https://mcp.gomdori.app/law?oc=${LAW_OC}`). 다만 키가 없거나 잘못돼도 서버가 똑같이 응답하므로(서버 쪽 기본 키로 추정) 실제로 적용되는지는 결과로 확인할 수 없습니다. `/v1/servers`에는 쿼리를 `?***`로, 로그에는 `oc=***`로 가려서 보여줍니다.
 - bill: `BILL_MCP_URL`(호환용 개인 링크)이 비어 있으면 `missing_credentials` 상태로 비활성됩니다. `/v1/servers`에는 URL의 긴 경로 조각과 쿼리를 `***`로 가려서 보여줍니다.
-- library: `GMLIB_ID`, `GMLIB_PW`는 `servers.yaml`의 `secrets`로만 쓰입니다. LLM은 `{{GMLIB_ID}}`/`{{GMLIB_PW}}`만 보고 Hub가 MCP 호출 직전에 값을 넣습니다. 사이트는 로그인 3회 실패 시 계정을 일시 잠그므로 `tool_call_limits`로 `browser_fill_form`을 1회로 막았습니다.
+- library: `GMLIB_ID`, `GMLIB_PW`는 `servers.yaml`의 `secrets`로만 쓰입니다. LLM은 `{{GMLIB_ID}}`/`{{GMLIB_PW}}`만 보고 Hub가 MCP 호출 직전에 값을 넣습니다. 사이트는 로그인 3회 실패 시 계정을 일시 잠그므로 `tool_call_limits`로 `browser_fill_form`을 1회로 막았고, `browser_type`은 노출하지 않습니다(0회).
+- library는 실제 예약을 하므로 기본은 API Key 필수(`requires_api_key: ${LIBRARY_REQUIRES_API_KEY:-true}`)입니다. 혼자 테스트할 때만 `.env`에서 `LIBRARY_REQUIRES_API_KEY=false`로 끄고, 이때는 `HUB_HOST=127.0.0.1`로 둡니다([SECURITY.md](SECURITY.md) 3절).
 
 ## 8. 진행 현황
 | Phase | 상태 |
@@ -121,7 +122,7 @@ QueryRequest → Orchestrator.run()
 | P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
 | P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
-| 도서관 예약(library) | 🔶 Hub 기능(Task 1~6) ✅, Playwright MCP 0.0.86 등록·검색 경로 ✅ / ⬜ 로그인·예약 경로(검증 기록 11차 참고) |
+| 도서관 예약(library) | 🔶 Hub 기능(Task 1~6) ✅, Playwright MCP 0.0.86 등록·검색·조회 경로 ✅ / ⬜ 로그인·예약 경로(로그인 2회째 실패, 검증 기록 11차·11-2차 참고) |
 
 ### 검증 기록 11차 (2026-12-09, library 서버: Playwright MCP 등록과 하안도서관 사이트 탐색)
 - Playwright MCP `@playwright/mcp@0.0.86` 도구 25개 중 9개만 노출: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_wait_for`, `browser_press_key`, `browser_handle_dialog`. 로그인 실패 등은 alert 대화상자로 떠서, 대화상자가 떠 있는 동안 다른 도구가 모두 실패하므로(`does not handle the modal state`) `browser_handle_dialog`를 추가했습니다.
@@ -133,6 +134,23 @@ QueryRequest → Orchestrator.run()
 - `result_drop_lines`(12개): 하안 검색 6건 18,870자 → 6,105자, 전체 도서관 검색 29,906자 → 9,932자. `max_result_chars: 12000` 안에 결과 10건이 들어갑니다.
 - 검색 경로(예약 없음, Hub `/v1/query`, `servers: ["library"]`, 이번 검증만 입력 도구를 뺀 설정 사본 사용): "하안도서관에서 『불편한 편의점』 검색만 해줘" → `finish_reason: stop`, 3단계(navigate → snapshot → 답), 14.9초. 같은 요청 안의 두 호출이 한 세션을 이어 썼고(per_request) 오류 로그는 없었습니다. 답에 하안 소장 6건과 각 대출 상태(대출중·예약 인원, 외국어판 대출가능·예약불가)가 정확히 들어갔고 로그인하지 않았습니다. Hub 로그와 응답 JSON에서 `GMLIB_PW`·`GMLIB_ID`·`HUB_API_KEYS` 값은 0회 나왔습니다.
 - 막힌 것: 탐색 중 로그인 1회가 "아이디 또는 비밀번호가 틀립니다(1회 실패)"로 실패했습니다. 로그인 폼은 값을 가공하지 않으므로 `.env`의 `GMLIB_ID`/`GMLIB_PW` 값을 사용자가 확인해야 합니다. 잠김을 피하려고 더 시도하지 않았습니다. 예약 관련 `result_hints`(이미 예약, 예약할 수 없, 예약불가, 초과)는 흔한 표현으로 넣었고, 로그인 확인 후 실제 문구로 고쳐야 합니다.
+
+### 검증 기록 11-2차 (2026-12-09, library: API Key 필수 설정화, 로그인 재시도, 조회 질문)
+- `requires_api_key`를 `${LIBRARY_REQUIRES_API_KEY:-true}`로 바꿨습니다. 값이 없거나 비면 true이고, `"false"`면 꺼집니다(단위 테스트 2개). 로컬 `.env`는 `false`, `HUB_HOST=127.0.0.1`, `HUB_AUTH_ENABLED=false`로 두고 확인했습니다.
+- 로그인(사용자가 `.env` 계정을 고친 뒤 1회만 시도): 다시 alert "아이디 또는 비밀번호가 틀립니다. 1회 실패하였습니다. 3회이상 실패 시 일시적으로 로그인이 제한이 됩니다."로 실패했습니다. 두 번째 시도는 하지 않았습니다.
+  - 문구가 이번에도 "1회"라서 실패 횟수가 초기화됐는지, 누적 2회인데 문구만 같은지는 알 수 없습니다.
+  - `browser_fill_form`은 아이디·비밀번호 칸을 정상적으로 채웠습니다(Playwright 코드 기준). `.env` 값은 아이디 6자, 비밀번호 9자(따옴표로 감쌈, `#` 포함)이고 파싱 결과에 앞뒤 공백이 없습니다. Task 7 때와 길이가 같습니다.
+  - 그래서 로그인 성공 화면, "대출예약"(`act=dataReserve`)을 누른 뒤 화면, 수령 도서관 선택, 확인·완료 문구, 내 예약 목록 형식은 여전히 확인하지 못했습니다. "대출예약" 링크는 열지 않았습니다.
+  - 공개 페이지에서 본 것: 내서재는 `https://gmlib.gm.go.kr/front/index.php?g_page=mypage&m_page=mypage01`(메뉴 "나의 도서관 > 내서재")입니다. 예약 목록이 여기 있는지는 추정입니다. 로그인 링크에는 `returnUrl`(base64) 인자가 붙기도 합니다(미검증).
+- 안내·한도 보완(`servers.yaml` library):
+  - 순서를 하안 한정 검색 → 판정 → (예약 요청이고 대상 1건일 때만) 로그인 → 예약으로 바꿨습니다. 로그인 페이지에서는 snapshot을 먼저 하고 `browser_fill_form` 한 번으로만 로그인합니다.
+  - `browser_type`은 allowlist에서 빼고 `tool_call_limits`를 0으로 뒀습니다. 검색은 URL로, 로그인은 fill_form으로 하므로 입력 도구가 필요 없고, 남겨 두면 로그인을 다시 입력하는 경로가 됩니다. `browser_handle_dialog`는 3 → 5로 올렸습니다(로그인 결과·예약 확인·완료 안내).
+  - 판정 규칙: 복본 중 하나라도 대출가능이면 "지금 대출 가능"으로 답하고 예약하지 않습니다. 번역서·원서는 판본이 아니라 다른 작품입니다. "예약 가능해?"는 조회 질문입니다.
+  - 완료 판정: "예약하시겠습니까?" 같은 확인 문구는 완료가 아닙니다. 완료는 완료 문구(추정: "예약되었습니다"·"예약이 완료") 또는 내서재 예약 목록에 그 책이 보이는 경우입니다(추정). 로그인 실패 hint를 `browser_wait_for`·`browser_handle_dialog` 결과에도 붙였고(실제로 click·wait_for 결과의 "Modal state"에 나옴), 로그인 제한 hint는 매 실패 문구의 "제한이 됩니다"와 겹치지 않게 "제한되었"(추정)으로 맞췄습니다.
+- Hub `/v1/query`(`servers: ["library"]`, 인증 끔, `LIBRARY_REQUIRES_API_KEY=false`): library가 healthy로 켜졌습니다.
+  - "하안도서관에 『불편한 편의점』 있어?" → `finish_reason: stop`, 3단계(navigate → snapshot → 답), 17.9초. 2021년판 복본 3권 모두 대출중(1권 예약 1명), "불편한 편의점. 2"(2022) 대출중으로 답했고 로그인하지 않았습니다. 답에 베트남어 몇 단어("tất cả đều")가 섞였습니다.
+  - "하안도서관에 『작별하지 않는다』 예약 가능해?"(하안 5권: 대출중 2, 대출가능 3) → `finish_reason: stop`, 3단계, 8.5초. "지금 바로 대출 가능, 예약할 필요 없음"으로 답했고 로그인·예약하지 않았습니다.
+  - Hub 로그·응답 JSON·탐색 기록에서 `GMLIB_ID`·`GMLIB_PW`·`HUB_API_KEYS`·`LAW_OC`·`BILL_MCP_URL` 값은 0회 나왔습니다(스크립트 비교).
 
 ### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
 - 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)

@@ -49,10 +49,32 @@ def test_shipped_library_server_config():
     assert lib.gateway_passthrough is False and lib.requires_api_key is True and lib.repeat_call_guard is False
     assert "browser_handle_dialog" in lib.tool_allowlist and not lib.tool_allowed("browser_evaluate")
     assert lib.tool_call_limits["browser_fill_form"] == 1
+    # 검색은 URL, 로그인은 fill_form 1회: browser_type 은 노출하지 않고 0회로 막는다
+    assert not lib.tool_allowed("browser_type") and lib.tool_call_limits["browser_type"] == 0
+    assert lib.tool_call_limits["browser_handle_dialog"] == 5
     # 자리표시자만 안내하고 실제 값은 프롬프트에 들어가지 않는다
     assert "{{GMLIB_ID}}" in lib.agent_hint and "{{GMLIB_PW}}" in lib.agent_hint
     assert "fake-pw" not in lib.agent_hint
     assert lib.hints_for("browser_click", "alert: 아이디 또는 비밀번호가 틀립니다.")
+    assert lib.hints_for("browser_wait_for", "alert: 아이디 또는 비밀번호가 틀립니다.")
+    # 확인 문구는 완료가 아니라는 안내
+    assert any("완료" in h for h in lib.hints_for("browser_click", "confirm: 예약하시겠습니까?"))
+    # 매 실패 문구에 붙는 "로그인이 제한이 됩니다"는 제한 안내로 오인하지 않는다
+    fail = "아이디 또는 비밀번호가 틀립니다.\n1회 실패하였습니다.\n3회이상 실패 시 일시적으로 로그인이 제한이 됩니다."
+    assert not any("제한된 상태" in h for h in lib.hints_for("browser_click", fail))
+
+
+def test_library_requires_api_key_defaults_true():
+    base = {"GMLIB_ID": "fake-id", "GMLIB_PW": "fake-pw"}
+    for env in (base, {**base, "LIBRARY_REQUIRES_API_KEY": ""}):
+        lib = {s.id: s for s in load_servers("config/servers.yaml", env=env)}["library"]
+        assert lib.requires_api_key is True
+
+
+def test_library_requires_api_key_can_be_disabled_by_env():
+    env = {"GMLIB_ID": "fake-id", "GMLIB_PW": "fake-pw", "LIBRARY_REQUIRES_API_KEY": "false"}
+    lib = {s.id: s for s in load_servers("config/servers.yaml", env=env)}["library"]
+    assert lib.requires_api_key is False
 
 
 def test_tool_allow_deny():
