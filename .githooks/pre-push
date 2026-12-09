@@ -1,0 +1,10 @@
+#!/bin/sh
+# 원격 main 으로 직접 push 하지 못하게 막는다. main 반영은 GitHub PR 머지로만 한다.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "원격 main 으로 직접 push 할 수 없습니다." >&2
+    echo "작업 브랜치를 push 하고 PR을 만들어 머지하세요: git push -u origin <브랜치> && gh pr create" >&2
+    exit 1
+  fi
+done
+exit 0

@@ -41,6 +41,12 @@ src/mcp_hub/
 - API 응답 형식(`schemas.py`, SSE 이벤트)을 바꾸면 외부 Agent 계약이 바뀝니다. `docs/API.md`도 함께 고칩니다.
 - 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다. 단위 테스트는 `tests/conftest.py`가 설정용 환경변수를 지워 실제 `.env`와 격리합니다. 테스트에서는 `Settings(_env_file=None, ...)`로 설정을 직접 만듭니다.
 
+## 브랜치와 머지
+- `main`에 직접 커밋하거나 push하지 않습니다. 작업마다 `main`에서 브랜치를 만들고(`feat/…`, `fix/…`, `docs/…`, `chore/…`), push한 뒤 `gh pr create`로 PR을 만들어 머지합니다.
+- `.githooks/`의 pre-commit·pre-push 훅이 `main` 커밋과 원격 `main` push를 막습니다. 클론마다 한 번 `git config core.hooksPath .githooks`를 실행해야 켜집니다.
+- 훅을 `--no-verify`로 우회하지 않습니다. PR 머지는 사용자가 확인한 뒤에만 합니다.
+- 저장소가 비공개이고 GitHub Free 플랜이라 GitHub 쪽 브랜치 보호 규칙은 쓸 수 없습니다(Pro 필요). 그래서 로컬 훅으로만 막습니다.
+
 ## 비밀값
 - `.env`(LAW_OC, BILL_MCP_TOKEN, BILL_MCP_URL, HUB_API_KEYS)는 커밋하지 않습니다(`.gitignore` 처리됨).
 - `BILL_MCP_URL`은 경로에 연결 토큰이 들어 있는 개인 링크입니다. 로그·출력·테스트 코드·커밋에 실제 값이나 그 일부를 남기지 않습니다. 테스트에는 가짜 값을 씁니다.
