@@ -417,3 +417,80 @@ async def test_done_and_events_have_no_secret():
     assert secret not in blob and "{{GMLIB_PW}}" in blob
     assert hub.clients["law"].calls[0][1]["query"] == secret
     assert secret not in json.dumps(llm.stream_calls[1]["messages"], ensure_ascii=False)
+
+
+async def test_server_max_steps_overrides_default():
+    steps = [tool_step("library__browser_click", {"ref": f"r{i}"}, f"c{i}") for i in range(6)] + [text_step("완료")]
+    hub, lib = make_library_hub(FakeLLM(steps), max_steps=4)
+    lib.config.max_steps = 20
+    events = await collect(hub, _library_req())
+    route = next(e for e in events if e.type == "route").data
+    assert route["max_steps"] == 20
+    done = events[-1].data
+    assert done["finish_reason"] == "stop" and len(lib.session_calls) == 6
+
+
+async def test_server_max_steps_not_applied_when_not_routed():
+    hub, lib = make_library_hub(FakeLLM([text_step("끝")]), max_steps=4)
+    lib.config.max_steps = 20
+    events = await collect(hub, QueryRequest(query="q", servers=["law"]))
+    assert next(e for e in events if e.type == "route").data["max_steps"] == 4
+
+
+async def test_server_agent_timeout_extends_deadline():
+    import time
+
+    hub, lib = make_library_hub(FakeLLM([text_step("끝")]), max_steps=4)
+    hub.orchestrator.timeout_s = 10
+    lib.config.agent_timeout_s = 500
+    t0 = time.monotonic()
+    captured = {}
+    orig = hub.orchestrator._consume
+
+    async def spy(messages, tools, deadline, *a, **kw):
+        captured["d"] = deadline - t0
+        async for ev in orig(messages, tools, deadline, *a, **kw):
+            yield ev
+
+    hub.orchestrator._consume = spy
+    await collect(hub, _library_req())
+    assert 480 < captured["d"] < 520
+
+
+async def test_repeat_guard_off_allows_same_args_twice():
+    hub, lib = make_library_hub(
+        FakeLLM([
+            tool_step("library__browser_snapshot", {}, "c1"),
+            tool_step("library__browser_snapshot", {}, "c2"),
+            text_step("끝"),
+        ])
+    )
+    lib._tools["browser_snapshot"] = "스냅샷"
+    lib.config.repeat_call_guard = False
+    events = await collect(hub, _library_req())
+    assert len(lib.session_calls) == 2
+    assert all(t["error"] is None for t in events[-1].data["tool_calls"])
+
+
+async def test_repeat_guard_default_blocks_same_args():
+    hub, lib = make_library_hub(
+        FakeLLM([
+            tool_step("library__browser_snapshot", {}, "c1"),
+            tool_step("library__browser_snapshot", {}, "c2"),
+            text_step("끝"),
+        ])
+    )
+    lib._tools["browser_snapshot"] = "스냅샷"
+    await collect(hub, _library_req())
+    assert len(lib.session_calls) == 1
+
+
+async def test_repeat_guard_off_still_respects_tool_call_limits():
+    hub, lib = make_library_hub(
+        FakeLLM([tool_step("library__browser_click", {"ref": "a"}, f"c{i}") for i in range(3)] + [text_step("끝")])
+    )
+    lib.config.repeat_call_guard = False
+    lib.config.tool_call_limits = {"browser_click": 2}
+    events = await collect(hub, _library_req())
+    assert len(lib.session_calls) == 2
+    assert [t["error"] for t in events[-1].data["tool_calls"]] == [None, None, "call limit"]

@@ -51,6 +51,11 @@ class ServerConfig(BaseModel):
     result_drop_fields: list[str] = Field(default_factory=list)
     # 한 요청에서 도구별 최대 호출 횟수(예: {search_bills: 3}). 넘는 호출은 실행하지 않고 안내만 돌려준다
     tool_call_limits: dict[str, int] = Field(default_factory=dict)
+    # 이 서버가 라우팅되면 단계·시간 한도를 전역 기본값과 비교해 큰 쪽을 쓴다(여러 서버면 최댓값)
+    max_steps: int | None = None
+    agent_timeout_s: float | None = None
+    # False 면 같은 인자 반복 호출 차단(seen_calls)을 건너뛴다. tool_call_limits 는 그대로 적용
+    repeat_call_guard: bool = True
     # 결과 텍스트에서 하나라도 매치되는 줄을 지우는 정규식(예: 접근성 스냅샷의 의미 없는 줄)
     result_drop_lines: list[str] = Field(default_factory=list)
     # 이름 → 값. LLM 은 {{이름}} 자리표시자만 쓰고 Hub 가 MCP 호출 직전에 값을 넣는다. 값은 결과·오류에서 ***로 가린다

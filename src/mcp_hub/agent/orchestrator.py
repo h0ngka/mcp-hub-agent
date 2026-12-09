@@ -267,10 +267,17 @@ class Orchestrator:
             usage.add(decision.usage)
             routed, route_reason = decision.servers, decision.reason
             extra = max(0, len(routed) - 1)
-            deadline += extra * self.timeout_per_extra_server_s
+            routed_cfgs = [cfg for cfg in available if cfg.id in routed]
+            server_steps = [c.max_steps for c in routed_cfgs if c.max_steps is not None]
+            server_timeouts = [c.agent_timeout_s for c in routed_cfgs if c.agent_timeout_s is not None]
+            deadline = started + max([self.timeout_s, *server_timeouts]) + extra * self.timeout_per_extra_server_s
+            max_steps = req.max_steps or max(
+                [self.default_max_steps + extra * self.steps_per_extra_server, *server_steps]
+            )
+            no_repeat_guard = tuple(f"{c.id}__" for c in routed_cfgs if not c.repeat_call_guard)
             yield AgentEvent(
                 "route",
-                {"servers": routed, "reason": route_reason, "method": decision.method, "max_steps": req.max_steps or self.default_max_steps + extra * self.steps_per_extra_server},
+                {"servers": routed, "reason": route_reason, "method": decision.method, "max_steps": max_steps},
             )
 
             # ── 2) 도구 준비 ──
@@ -295,7 +302,6 @@ class Orchestrator:
             messages.append({"role": "user", "content": req.query})
 
             stream_tokens = req.mode == "answer"
-            max_steps = req.max_steps or self.default_max_steps + extra * self.steps_per_extra_server
 
             # ── 3) Agent 루프 ──
             final: LLMResponse | None = None
@@ -344,7 +350,14 @@ class Orchestrator:
                 for c in resp.tool_calls:
                     key, loose = _call_key(c), "~" + _call_key(c, RESULT_SIZE_ARGS)
                     limit = call_limits.get(c.name)
-                    if key in seen_calls:
+                    unguarded = c.name.startswith(no_repeat_guard) if no_repeat_guard else False
+                    if unguarded:
+                        if limit is not None and call_counts.get(c.name, 0) >= limit:
+                            limited[c.id] = limit
+                        else:
+                            call_counts[c.name] = call_counts.get(c.name, 0) + 1
+                            fresh.append(c)
+                    elif key in seen_calls:
                         dup_of[c.id] = (seen_calls[key], False)
                     elif loose in seen_calls:
                         dup_of[c.id] = (seen_calls[loose], True)
