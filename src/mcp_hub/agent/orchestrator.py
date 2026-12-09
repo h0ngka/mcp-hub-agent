@@ -16,7 +16,7 @@ from ..connectors.session_pool import RequestSessions
 from ..llm.base import LLMClient, LLMResponse, TextDelta, ToolCall, Usage
 from ..schemas import QueryRequest
 from .events import AgentEvent
-from .executor import ToolExecution, ToolExecutor
+from .executor import StopState, ToolExecution, ToolExecutor
 from .prompts import FORCE_FINAL, agent_system, tool_message_content
 from .script_fix import fix_answer_script
 from .router import Router
@@ -311,6 +311,8 @@ class Orchestrator:
                 f"{cfg.id}__{tool}": n for cfg in available if cfg.id in routed for tool, n in cfg.tool_call_limits.items()
             }
             call_counts: dict[str, int] = {}
+            stop = StopState()  # servers.yaml stop_on_result: 매치된 서버는 이 요청에서 더 실행하지 않는다
+            stop_reported: set[str] = set()
             while True:
                 if time.monotonic() > deadline:
                     finish = "timeout"
@@ -367,7 +369,11 @@ class Orchestrator:
                         seen_calls[key] = seen_calls[loose] = c.id
                         call_counts[c.name] = call_counts.get(c.name, 0) + 1
                         fresh.append(c)
-                done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed, sessions)}
+                done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed, sessions, stop)}
+                for sid, reason in stop.stopped.items():
+                    if sid not in stop_reported:
+                        stop_reported.add(sid)
+                        errors.append({"server": sid, "message": f"stopped: {reason}"})
                 results = [
                     done_map[c.id]
                     if c.id in done_map

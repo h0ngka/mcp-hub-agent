@@ -209,6 +209,7 @@ QueryRequest → Orchestrator.run()
 - `result_drop_fields` (servers.yaml, executor): JSON 결과에서 지정 필드를 지우고 공백을 압축합니다. bill은 `official_url`, `source_hash`, `retrieved_at` → 15,569자 → 7,270자, 20건과 `selection`이 모두 남습니다. `documents`(법안 본문)·`id`는 다른 도구가 쓸 수 있어 남겼습니다.
 - 잘림 안내 문구를 "앞부분으로 답할 수 있으면 그대로 답하세요"로 바꿨습니다(모든 서버).
 - `tool_call_limits` (servers.yaml, Orchestrator): 한 요청에서 도구별 최대 실행 횟수. bill `search_bills` 3, `get_bill_status` 3. 넘으면 실행하지 않고 "지금까지의 결과로 답하라"는 안내를 돌려줍니다(`error: "call limit"`).
+- `stop_on_result` (servers.yaml, ToolExecutor): `[{pattern, reason}]`. 이 서버 도구의 원래 결과 텍스트(redact·drop_lines 전, 오류 결과 포함)에 정규식(`re.M`)이 매치되면 그 요청에서 그 서버의 도구를 더 실행하지 않습니다. 같은 단계에 줄 선 같은 서버 호출도 서버별 락 안에서 검사하므로 실행되지 않습니다. 매치된 결과 끝과 이후 호출 결과에 `[Hub 중단] {reason} …`가 붙고(`error: "stopped: {reason}"`), 다른 서버·최종 답변은 계속되며, `done.errors`에 `{"server", "message": "stopped: {reason}"}`가 한 번 들어갑니다. library는 로그인 실패·제한 문구와 허용 목록 밖 `Page URL`(상세 페이지 등)에 씁니다. 기본값은 빈 목록입니다.
 - bill `result_hints`: `comprehensive_answer_allowed: false`는 전체가 아닐 수 있다는 뜻일 뿐이니 반복 검색하지 말고 그 점을 밝히라는 안내 추가.
 
 측정(qwen4, 6개 질문 × 3회):

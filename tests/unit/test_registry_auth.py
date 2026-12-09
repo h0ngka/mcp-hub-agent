@@ -195,3 +195,46 @@ def test_requires_api_key_server_enabled_with_keys():
 def test_new_server_flags_default_to_existing_behavior():
     cfg = parse_servers({"servers": [{"id": "a", "name": "a", "url": "https://x"}]}, {})[0]
     assert cfg.gateway_passthrough is True and cfg.requires_api_key is False
+
+
+def test_library_stop_on_result_rules():
+    import re
+
+    lib = {s.id: s for s in load_servers("config/servers.yaml", env={})}["library"]
+    rules = [(re.compile(r.pattern, re.M), r.reason) for r in lib.stop_on_result]
+    assert "[Hub 중단]" in lib.agent_hint and "예약권수" in lib.agent_hint
+
+    def stops(text):
+        return [reason for pat, reason in rules if pat.search(text)]
+
+    def page(url):
+        return f"### Page\n- Page URL: {url}\n- Page Title: x\n### Snapshot"
+
+    base = "https://gmlib.gm.go.kr/"
+    allowed = [
+        base + "front/",
+        base + "front/index.php",
+        base + "front/index.php?g_page=member&m_page=member01",
+        base + "dls_le/index.php?mod=wdDataSearch&act=searchIList&item=total&word=%EB%B6%88%ED%8E%B8%ED%95%9C&manageCode%5BMB%5D=MB",
+        base + "dls_le/index.php?mod=wdDataSearch&act=dataLoanList&loanType=loanReservationData",
+        base + "dls_le/index.php?mod=wdDataSearch&act=dataReserve&bookKey=1&jongKey=2",
+        "chrome-error://chromewebdata/",
+        "about:blank",
+    ]
+    for url in allowed:
+        assert stops(page(url)) == [], url
+    blocked = [
+        # 2026-12-09 탐색에서 확인한 실제 상세 페이지 URL 형식(제목 링크)
+        base + "dls_le/index.php?mod=wdDataSearch&act=searchResultDetail&dbType=dan&jongKey=1&bookKey=2&offset=1&item=total&word=x&manageCode[]=MB",
+        base + "dls_le/index.php?mod=wdDataSearch&act=dataView",
+        base + "dls_lu/member/index.php?act=login&reqType=selfInfo&returnUrl=",
+        base + "front/index.php?g_page=search&m_page=search01",
+        "https://evil.example/front/",
+        "https://gmlib.gm.go.kr.evil.example/front/",
+    ]
+    for url in blocked:
+        assert stops(page(url)) == ["허용되지 않은 페이지(상세 페이지 등) — 예약 위험"], url
+    # 링크 주소(/url:)나 본문 속 URL 은 현재 페이지가 아니므로 매치하지 않는다
+    assert stops("- /url: " + blocked[0]) == []
+    assert stops("alert: 아이디 또는 비밀번호가 틀립니다.\n1회 실패하였습니다.") == ["로그인 실패 — 재시도하지 않음"]
+    assert stops("계정이 제한되었습니다") == ["로그인 실패 — 재시도하지 않음"]

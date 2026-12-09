@@ -37,6 +37,7 @@ Hub에 닿는 사람은 누구나 Hub에 설정된 법령 키, 국회 개인 링
 - 인터넷에 공개할 때(예: Gemini 앱의 Custom apps)는 공개 HTTPS 주소와 OAuth가 필요합니다. **인증을 끈 채 공개하지 않습니다.** OAuth는 아직 구현하지 않았습니다.
 - 요청 수 제한(rate limit)은 아직 없습니다. 키가 새면 키를 바꾸는 것 말고는 막을 방법이 없습니다.
 - **도서관 예약 서버(library)는 실제로 예약을 하므로 기본은 API Key 필수입니다**(`requires_api_key: ${LIBRARY_REQUIRES_API_KEY:-true}`). API Key가 설정돼 있지 않으면 library는 비활성입니다. 혼자 테스트하려고 `.env`에서 `LIBRARY_REQUIRES_API_KEY=false`로 끌 때는 반드시 `HUB_HOST=127.0.0.1`(loopback)로 둡니다. 그러지 않으면 Hub에 닿는 누구나 내 도서관 계정으로 예약할 수 있습니다. 내부망에 열 때는 이 값을 비우거나 `true`로 되돌리고 인증을 켭니다.
+- library에는 `stop_on_result` 안전장치가 있습니다. 결과에 로그인 실패·제한 문구가 보이거나 `Page URL`이 허용 목록(첫 화면·로그인·검색 결과·예약내역·예약 요청) 밖이면(예: 확인창 없이 바로 예약되는 책 상세 페이지) Hub가 그 요청에서 library 도구를 더 실행하지 않습니다. 안내 문구에만 의존하지 않고 코드로 막습니다.
 
 ## 4. 로컬 LLM이어도 질문은 밖으로 나감
 LLM만 로컬입니다. 질문에서 뽑은 검색어와 도구 인자는 원격 MCP 서버로 갑니다.

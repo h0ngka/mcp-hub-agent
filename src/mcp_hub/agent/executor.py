@@ -78,6 +78,21 @@ def drop_lines(text: str, patterns: list[re.Pattern]) -> str:
     return "\n".join(line for line in text.split("\n") if not any(p.search(line) for p in patterns))
 
 
+class StopState:
+    """요청 하나의 stop_on_result 상태. 서버별 락으로 같은 서버 호출을 순서대로 검사·실행한다."""
+
+    def __init__(self) -> None:
+        self.stopped: dict[str, str] = {}  # server → reason
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def lock(self, server: str) -> asyncio.Lock:
+        return self._locks.setdefault(server, asyncio.Lock())
+
+
+def stop_notice(reason: str) -> str:
+    return f"[Hub 중단] {reason} 이 서버의 도구는 이번 요청에서 더 쓸 수 없습니다. 지금까지의 결과로 답하세요."
+
+
 class ToolExecutor:
     def __init__(
         self,
@@ -88,6 +103,7 @@ class ToolExecutor:
         per_request_servers: set[str] | None = None,
         secrets: dict[str, dict[str, str]] | None = None,
         result_drop_lines: dict[str, list[str]] | None = None,
+        stop_on_result: dict[str, list[Any]] | None = None,
     ):
         self.clients = clients
         # session_mode: per_request 서버: 한 요청 안에서 같은 MCP 세션을 공유한다
@@ -96,10 +112,25 @@ class ToolExecutor:
         self.result_drop_fields = {sid: frozenset(f) for sid, f in (result_drop_fields or {}).items() if f}
         self.secrets = {sid: s for sid, s in (secrets or {}).items() if s}
         self.result_drop_lines = {sid: [re.compile(p) for p in pats] for sid, pats in (result_drop_lines or {}).items() if pats}
+        self.stop_rules = {
+            sid: [(re.compile(r.pattern, re.M), r.reason) for r in rules] for sid, rules in (stop_on_result or {}).items() if rules
+        }
         # {server_id: callable(tool_name, result_text) -> list[str]}
         self.result_hints = result_hints or {}
 
-    async def _one(self, call: ToolCall, allowed: set[str], sessions: RequestSessions | None = None) -> ToolExecution:
+    async def _one(
+        self, call: ToolCall, allowed: set[str], sessions: RequestSessions | None = None, stop: StopState | None = None
+    ) -> ToolExecution:
+        server = call.name.partition("__")[0]
+        if stop is not None and server in self.stop_rules:
+            # 검사→실행→매치 확인을 한 덩어리로 직렬화해, 매치 뒤에 줄 선 같은 서버 호출이 실행되지 않게 한다
+            async with stop.lock(server):
+                return await self._execute(call, allowed, sessions, stop)
+        return await self._execute(call, allowed, sessions, None)
+
+    async def _execute(
+        self, call: ToolCall, allowed: set[str], sessions: RequestSessions | None, stop: StopState | None
+    ) -> ToolExecution:
         started = time.monotonic()
 
         def done(server: str, tool: str, ok: bool, text: str, error: str | None = None) -> ToolExecution:
@@ -126,6 +157,8 @@ class ToolExecutor:
         client = self.clients.get(server)
         if client is None or not client.available:
             return done(server, tool, False, f"서버 {server} 를 현재 사용할 수 없습니다.", "server unavailable")
+        if stop is not None and server in stop.stopped:
+            return done(server, tool, False, stop_notice(stop.stopped[server]), f"stopped: {stop.stopped[server]}")
         secrets = self.secrets.get(server, {})
         args = inject_secrets(call.arguments, secrets)  # 실제 값은 MCP 로 나가는 사본에만 있다. call.arguments 는 자리표시자 그대로
         try:
@@ -148,12 +181,22 @@ class ToolExecutor:
             hints = hint_fn(tool, raw)
             if hints:
                 text += "\n\n[Hub 안내] " + "\n[Hub 안내] ".join(hints)
+        if stop is not None:
+            for pattern, reason in self.stop_rules.get(server, []):
+                if pattern.search(raw):
+                    stop.stopped[server] = reason
+                    text += "\n\n" + stop_notice(reason)
+                    break
         if result.is_error:
             return done(server, tool, False, text, text[:300])
         return done(server, tool, True, text)
 
     async def run(
-        self, calls: list[ToolCall], allowed: set[str], sessions: RequestSessions | None = None
+        self,
+        calls: list[ToolCall],
+        allowed: set[str],
+        sessions: RequestSessions | None = None,
+        stop: StopState | None = None,
     ) -> list[ToolExecution]:
         # 같은 세션 호출은 RequestSessions 가 서버별 큐로 순서대로 처리한다
-        return list(await asyncio.gather(*(self._one(c, allowed, sessions) for c in calls)))
+        return list(await asyncio.gather(*(self._one(c, allowed, sessions, stop) for c in calls)))

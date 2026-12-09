@@ -91,6 +91,7 @@ class Hub:
             {sid for sid, c in new.items() if c.config.session_mode == "per_request"},
             {sid: c.config.secrets for sid, c in new.items() if c.config.secrets},
             {sid: c.config.result_drop_lines for sid, c in new.items() if c.config.result_drop_lines},
+            {sid: c.config.stop_on_result for sid, c in new.items() if c.config.stop_on_result},
         )
         return changes
 

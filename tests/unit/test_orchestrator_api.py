@@ -505,3 +505,111 @@ def test_tools_call_endpoint_refuses_non_passthrough_server():
         r = client.post("/v1/tools/call", json={"server": "library", "tool": "browser_click", "arguments": {}}, headers=AUTH)
     assert r.status_code == 403 and "ask_public_data" in r.json()["detail"]
     assert lib.calls == []
+
+
+# ── stop_on_result ──
+from mcp_hub.connectors.registry import StopRule  # noqa: E402
+from mcp_hub.llm.base import LLMResponse, ToolCall, Usage  # noqa: E402
+
+_STOP = [StopRule(pattern=r"^- Page URL: (?!https://ok\.example/)", reason="허용되지 않은 페이지")]
+_BAD = "### Page\n- Page URL: https://x.example/detail\n"
+
+
+def make_stop_hub(llm, click_text, rules=None, drop_lines=None, delay=0.0):
+    hub, lib = make_library_hub(llm)
+    lib._tools["browser_click"] = click_text
+    lib.session_delay = delay
+    hub._executor = ToolExecutor(
+        hub.clients,
+        per_request_servers={"library"},
+        result_drop_lines={"library": drop_lines} if drop_lines else None,
+        stop_on_result={"library": rules or _STOP},
+    )
+    return hub, lib
+
+
+def _multi(*calls):
+    return LLMResponse(content="", tool_calls=[ToolCall(f"c{i}", n, a) for i, (n, a) in enumerate(calls)], usage=Usage(100, 20))
+
+
+def _tool_msgs(llm):
+    return [m["content"] for m in llm.stream_calls[-1]["messages"] if m.get("role") == "tool"]
+
+
+async def test_stop_on_result_blocks_further_calls_to_server():
+    llm = FakeLLM([
+        tool_step("library__browser_click", {"ref": "a"}, "c1"),
+        tool_step("library__browser_click", {"ref": "b"}, "c2"),
+        text_step("멈춤"),
+    ])
+    hub, lib = make_stop_hub(llm, _BAD)
+    events = await collect(hub, _library_req())
+    assert len(lib.session_calls) == 1
+    msgs = _tool_msgs(llm)
+    assert len(msgs) == 2 and all("[Hub 중단] 허용되지 않은 페이지" in m for m in msgs)
+    assert "더 쓸 수 없습니다" in msgs[1]
+    assert events[-1].type == "done"
+
+
+async def test_stop_on_result_blocks_rest_of_same_step():
+    llm = FakeLLM([
+        _multi(*[("library__browser_click", {"ref": r}) for r in "abc"]),
+        text_step("멈춤"),
+    ])
+    hub, lib = make_stop_hub(llm, _BAD, delay=0.05)
+    await collect(hub, _library_req())
+    assert len(lib.session_calls) == 1
+    assert sum("[Hub 중단]" in m for m in _tool_msgs(llm)) == 3
+
+
+async def test_stop_on_result_other_servers_continue():
+    llm = FakeLLM([
+        tool_step("library__browser_click", {"ref": "a"}, "c1"),
+        _multi(("library__browser_click", {"ref": "b"}), ("law__search_law", {"query": "법"})),
+        text_step("완료"),
+    ])
+    hub, lib = make_stop_hub(llm, _BAD)
+    law = hub.clients["law"]
+    events = await collect(hub, QueryRequest(query="도서관 책 예약", servers=["library", "law"]))
+    assert len(lib.session_calls) == 1
+    assert len(law.calls) == 1
+    assert events[-1].data["finish_reason"] == "stop"
+
+
+async def test_stop_on_result_checks_raw_text_before_drop_lines():
+    import re
+
+    llm = FakeLLM([tool_step("library__browser_click", {"ref": "a"}), text_step("멈춤")])
+    hub, lib = make_stop_hub(llm, _BAD + "본문", drop_lines=[re.escape("- Page URL: ") ])
+    await collect(hub, _library_req())
+    msg = _tool_msgs(llm)[0]
+    assert "Page URL" not in msg and "[Hub 중단]" in msg  # 줄은 지워졌지만 원문으로 매치됐다
+
+
+async def test_stop_on_result_done_has_error_once():
+    llm = FakeLLM([
+        tool_step("library__browser_click", {"ref": "a"}, "c1"),
+        tool_step("library__browser_click", {"ref": "b"}, "c2"),
+        text_step("멈춤"),
+    ])
+    hub, _ = make_stop_hub(llm, _BAD)
+    events = await collect(hub, _library_req())
+    errs = [e for e in events[-1].data["errors"] if e["message"].startswith("stopped:")]
+    assert errs == [{"server": "library", "message": "stopped: 허용되지 않은 페이지"}]
+
+
+async def test_stop_on_result_no_match_runs_normally():
+    llm = FakeLLM([
+        tool_step("library__browser_click", {"ref": "a"}, "c1"),
+        tool_step("library__browser_click", {"ref": "b"}, "c2"),
+        text_step("완료"),
+    ])
+    hub, lib = make_stop_hub(llm, "### Page\n- Page URL: https://ok.example/x\n")
+    events = await collect(hub, _library_req())
+    assert len(lib.session_calls) == 2
+    assert not any(e["message"].startswith("stopped:") for e in events[-1].data["errors"])
+
+
+def test_invalid_stop_pattern_rejected():
+    with pytest.raises(ValueError, match="stop_on_result"):
+        ServerConfig(id="x", name="x", url="https://x", stop_on_result=[{"pattern": "(", "reason": "r"}])

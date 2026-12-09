@@ -29,6 +29,22 @@ class ResultHint(BaseModel):
     hint: str
 
 
+class StopRule(BaseModel):
+    """도구 결과(원문)에 pattern 이 매치되면 그 요청에서 이 서버의 도구를 더 실행하지 않는다."""
+
+    pattern: str
+    reason: str
+
+    @field_validator("pattern")
+    @classmethod
+    def _check_pattern(cls, v: str) -> str:
+        try:
+            re.compile(v, re.M)
+        except re.error as exc:
+            raise ValueError(f"invalid stop_on_result regex {v!r}: {exc}") from exc
+        return v
+
+
 class ServerConfig(BaseModel):
     id: str
     name: str
@@ -58,6 +74,8 @@ class ServerConfig(BaseModel):
     repeat_call_guard: bool = True
     # 결과 텍스트에서 하나라도 매치되는 줄을 지우는 정규식(예: 접근성 스냅샷의 의미 없는 줄)
     result_drop_lines: list[str] = Field(default_factory=list)
+    # 도구 결과 원문에 pattern 이 매치되면 그 요청에서 이 서버의 도구를 더 실행하지 않는다(안전장치: 상세 페이지 진입, 로그인 재시도)
+    stop_on_result: list[StopRule] = Field(default_factory=list)
     # 이름 → 값. LLM 은 {{이름}} 자리표시자만 쓰고 Hub 가 MCP 호출 직전에 값을 넣는다. 값은 결과·오류에서 ***로 가린다
     secrets: dict[str, str] = Field(default_factory=dict)
     # 비어 있지 않으면 "제한 서버": 질의에 이 키워드 중 하나가 있을 때만 라우팅 후보가 된다(예: 예약)
