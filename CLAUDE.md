@@ -29,7 +29,7 @@ src/mcp_hub/
 
 - 외부 진입점은 REST(`/v1/query` 등)와 MCP 게이트웨이(`/mcp`) 두 가지이고, 둘 다 같은 Hub/Orchestrator를 씁니다. 인증도 같은 Hub API Key입니다.
 - 처리 흐름: Orchestrator가 `AgentEvent` 스트림을 냅니다. SSE는 이 스트림을 그대로 보내고, JSON은 `done` 이벤트를 집계해 만듭니다. 두 응답 방식의 로직이 따로 갈라지지 않게 유지합니다.
-- 상세 설계는 `docs/PLAN.md`, API 계약은 `docs/API.md`, 설치·운영·진행 현황은 `docs/DEVELOPMENT.md`에 있습니다.
+- 상세 설계는 `docs/PLAN.md`, API 계약은 `docs/API.md`, 설치·운영·진행 현황은 `docs/DEVELOPMENT.md`, 보안 포인트는 `docs/SECURITY.md`에 있습니다.
 
 ## 작업 규칙
 - 기획·계획·개발 문서는 `docs/`에 둡니다. 기능을 추가하거나 검증하면 `docs/DEVELOPMENT.md`의 진행 현황과 검증 기록을 갱신합니다.

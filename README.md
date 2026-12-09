@@ -256,3 +256,4 @@ git switch main && git pull && git branch -d feat/<작업이름>
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): 개발 환경, 테스트, MCP 서버 추가 방법, 코드 구조, 진행 현황과 검증 기록
 - [docs/PLAN.md](docs/PLAN.md): 개발 계획과 아키텍처
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): 테스트용 예시 질문
+- [docs/SECURITY.md](docs/SECURITY.md): 보안 메모. 비밀값, 인증, 외부로 나가는 데이터, 설정을 풀기 전에 읽을 것
