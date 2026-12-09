@@ -98,8 +98,13 @@ async def fix_answer_script(llm: LLMClient, answer: str) -> tuple[str, Usage]:
         reps2 = await _ask(llm, {"note": note, "words": [{"word": w, "context": context[w]} for w in bad]}, usage)
         good.update({w: reps2[w] for w in bad if _valid(w, reps2.get(w))})
 
-    fixed = answer
-    for w in sorted(good, key=len, reverse=True):  # 긴 낱말부터 바꿔 부분 겹침을 피한다
-        fixed = fixed.replace(w, fix_particles(good[w]))
+    # 낱말 단위로만 바꾼다: str.replace 는 괄호 병기 '(章)'나 교정에 실패한 더 긴 낱말 속 부분까지 바꿨다
+    def swap(m: re.Match[str]) -> str:
+        w = m.group()
+        if w not in good or _parenthesized(m.string, m.start(), m.end()):
+            return w
+        return fix_particles(good[w])
+
+    fixed = _TOKEN.sub(swap, answer)
     log.info("script fix: %d/%d mixed words rewritten", len(good), len(words))
     return fixed, usage

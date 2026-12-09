@@ -62,6 +62,14 @@
 }
 ```
 
+`tool_calls[].error`에는 MCP 오류 메시지 외에 Hub가 호출을 실행하지 않은 경우 다음 값이 옵니다(`status: "error"`, `latency_ms: 0`, `sources`에서는 빠짐).
+
+| 값 | 뜻 |
+|---|---|
+| `duplicate call` | 같은 요청에서 같은 도구를 같은 인자(또는 `limit` 같은 결과 개수 인자만 다르게)로 이미 호출함 |
+| `call limit` | 같은 요청에서 그 도구의 호출 한도(`servers.yaml`의 `tool_call_limits`)에 도달함 |
+| `timeout` | MCP 서버가 시간 제한(`timeout_s`) 안에 응답하지 않음 |
+
 `finish_reason` 값의 뜻은 다음과 같습니다.
 
 | 값 | 뜻 |

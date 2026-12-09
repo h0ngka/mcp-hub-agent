@@ -45,6 +45,10 @@ class ServerConfig(BaseModel):
     heavy_tools: list[str] = Field(default_factory=list)
     heavy_tool_keywords: list[str] = Field(default_factory=list)
     result_hints: list[ResultHint] = Field(default_factory=list)
+    # JSON 결과에서 지울 필드(답에 쓰지 않는 해시·URL 등). 지정하면 공백도 압축해 max_result_chars 안에 더 많이 담는다
+    result_drop_fields: list[str] = Field(default_factory=list)
+    # 한 요청에서 도구별 최대 호출 횟수(예: {search_bills: 3}). 넘는 호출은 실행하지 않고 안내만 돌려준다
+    tool_call_limits: dict[str, int] = Field(default_factory=dict)
 
     def hints_for(self, tool_name: str, result_text: str) -> list[str]:
         return [h.hint for h in self.result_hints if h.tool == tool_name and h.contains in result_text]

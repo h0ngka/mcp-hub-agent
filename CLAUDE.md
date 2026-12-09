@@ -38,6 +38,8 @@ src/mcp_hub/
   - `agent_hint`: 시스템 프롬프트에 들어가는 안내
   - `result_hints`: 특정 도구 결과 바로 뒤에 붙는 안내. 작은 모델에는 이쪽이 더 효과적입니다
   - `heavy_tools` / `heavy_tool_keywords`: 느린 도구를 키워드가 있는 질의에서만 노출
+  - `result_drop_fields`: JSON 결과에서 답에 쓰지 않는 필드를 지우고 압축(잘림 방지). 다른 도구가 쓰는 필드는 넣지 않습니다
+  - `tool_call_limits`: 한 요청에서 도구별 최대 호출 횟수. 안내로 막히지 않는 반복 호출의 안전장치
 - API 응답 형식(`schemas.py`, SSE 이벤트)을 바꾸면 외부 Agent 계약이 바뀝니다. `docs/API.md`도 함께 고칩니다.
 - 기능을 바꾸면 단위 테스트(`tests/unit`, 가짜 LLM/MCP는 `tests/fakes.py`)를 추가하고 `uv run pytest`를 통과시킵니다. 단위 테스트는 `tests/conftest.py`가 설정용 환경변수를 지워 실제 `.env`와 격리합니다. 테스트에서는 `Settings(_env_file=None, ...)`로 설정을 직접 만듭니다.
 
