@@ -59,12 +59,29 @@ class SessionStore:
 DUPLICATE = "duplicate call"
 
 
-def _call_key(call: ToolCall) -> str:
-    return call.name + "|" + json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)
+# 결과 개수만 정하는 인자. 이것만 바꾼 재호출은 같은 검색의 반복으로 본다
+# (예: 같은 검색어로 limit 20 → 100. 결과는 어차피 max_result_chars 로 잘린다).
+# offset·page·cursor 처럼 다른 구간을 가져오는 인자는 여기에 넣지 않는다.
+RESULT_SIZE_ARGS = frozenset({"limit", "max_results", "page_size", "per_page", "top_k", "num_results", "display"})
 
 
-def _duplicate_execution(call: ToolCall, first_call_id: str) -> ToolExecution:
+def _call_key(call: ToolCall, ignore: frozenset[str] = frozenset()) -> str:
+    args = {k: v for k, v in call.arguments.items() if k not in ignore}
+    return call.name + "|" + json.dumps(args, ensure_ascii=False, sort_keys=True)
+
+
+def _duplicate_execution(call: ToolCall, first_call_id: str, size_only: bool = False) -> ToolExecution:
     server, _, tool = call.name.partition("__")
+    if size_only:
+        text = (
+            f"이 요청에서 같은 도구를 결과 개수(limit 등)만 바꿔 이미 호출했습니다(call_id {first_call_id}). "
+            "결과 개수를 늘려도 결과 길이 제한 때문에 더 보이지 않습니다. 앞의 결과로 답하거나, 검색어·조건을 바꿔 좁히세요."
+        )
+    else:
+        text = (
+            f"이 요청에서 같은 도구를 같은 인자로 이미 호출했습니다(call_id {first_call_id}). 결과는 앞의 도구 결과와 같습니다. "
+            "검색어·정식 명칭·기간 등 인자를 바꾸거나 다른 도구를 쓰고, 더 찾을 방법이 없으면 지금까지의 결과로 답하세요."
+        )
     return ToolExecution(
         call_id=call.id,
         qualified_name=call.name,
@@ -72,10 +89,7 @@ def _duplicate_execution(call: ToolCall, first_call_id: str) -> ToolExecution:
         tool=tool,
         arguments=call.arguments,
         ok=False,
-        text=(
-            f"이 요청에서 같은 도구를 같은 인자로 이미 호출했습니다(call_id {first_call_id}). 결과는 앞의 도구 결과와 같습니다. "
-            "검색어·정식 명칭·기간 등 인자를 바꾸거나 다른 도구를 쓰고, 더 찾을 방법이 없으면 지금까지의 결과로 답하세요."
-        ),
+        text=text,
         latency_ms=0,
         error=DUPLICATE,
     )
@@ -290,17 +304,19 @@ class Orchestrator:
                         "tool_call",
                         {"call_id": c.id, "name": c.name, "arguments": c.arguments, "step": steps},
                     )
-                # 같은 도구·같은 인자 재호출은 실제로 실행하지 않고 안내만 돌려준다
+                # 같은 도구·같은 인자(또는 결과 개수 인자만 다른) 재호출은 실제로 실행하지 않고 안내만 돌려준다
                 fresh, dup_of = [], {}
                 for c in resp.tool_calls:
-                    key = _call_key(c)
+                    key, loose = _call_key(c), "~" + _call_key(c, RESULT_SIZE_ARGS)
                     if key in seen_calls:
-                        dup_of[c.id] = seen_calls[key]
+                        dup_of[c.id] = (seen_calls[key], False)
+                    elif loose in seen_calls:
+                        dup_of[c.id] = (seen_calls[loose], True)
                     else:
-                        seen_calls[key] = c.id
+                        seen_calls[key] = seen_calls[loose] = c.id
                         fresh.append(c)
                 done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed)}
-                results = [done_map[c.id] if c.id in done_map else _duplicate_execution(c, dup_of[c.id]) for c in resp.tool_calls]
+                results = [done_map[c.id] if c.id in done_map else _duplicate_execution(c, *dup_of[c.id]) for c in resp.tool_calls]
                 for r in results:
                     executions.append(r)
                     yield AgentEvent(

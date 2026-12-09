@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     # 내부 LLM (OpenAI 호환: Ollama / vLLM / LM Studio)
     llm_base_url: str = "http://localhost:11434/v1"  # env: LLM_BASE_URL
-    llm_model: str = "qwen3.6:35b-a3b"  # env: LLM_MODEL
+    llm_model: str = "qwen4:35b-a3b"  # env: LLM_MODEL
     llm_api_key: str = "ollama"  # env: LLM_API_KEY
     llm_temperature: float = 0.2  # env: LLM_TEMPERATURE
     llm_timeout_s: float = 180  # env: LLM_TIMEOUT_S

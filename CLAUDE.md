@@ -12,7 +12,7 @@
 ~/.local/bin/uv run pytest -m integration     # 실서버: law·kosis·bill MCP + 로컬 Qwen
 ```
 
-- 로컬 LLM은 Ollama(`http://localhost:11434/v1`, 모델 `qwen3.6:35b-a3b`)입니다.
+- 로컬 LLM은 Ollama(`http://localhost:11434/v1`, 모델 `qwen4:35b-a3b`)입니다. 이전 모델 `qwen3.6:35b-a3b`로 되돌리려면 `.env`의 `LLM_MODEL`만 바꿉니다.
 - Ollama가 응답하지 않으면 사용자에게 재시작을 요청합니다. 임의로 종료하지 않습니다.
 
 ## 구조

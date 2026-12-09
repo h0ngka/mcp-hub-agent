@@ -19,7 +19,7 @@
 
 ## 1. 로컬 LLM 설치와 시작 (Ollama + Qwen)
 
-Hub는 OpenAI 호환 API로 로컬 LLM을 부릅니다. 기본 설정은 Ollama와 `qwen3.6:35b-a3b` 모델입니다.
+Hub는 OpenAI 호환 API로 로컬 LLM을 부릅니다. 기본 설정은 Ollama와 `qwen4:35b-a3b` 모델입니다. 내려받는 용량은 약 35GB이고, 메모리에 올리면 약 23GiB를 씁니다.
 
 ```bash
 # 1) Ollama 설치 (macOS). 또는 https://ollama.com 에서 앱을 내려받아 설치
@@ -29,9 +29,9 @@ brew install ollama
 ollama serve
 
 # 3) 모델 내려받기 (다른 터미널에서, 최초 1회. 용량이 커서 시간이 걸립니다)
-ollama pull qwen3.6:35b-a3b
+ollama pull qwen4:35b-a3b
 
-# 4) 확인: 모델 목록에 qwen3.6:35b-a3b 가 보이면 준비 완료
+# 4) 확인: 모델 목록에 qwen4:35b-a3b 가 보이면 준비 완료
 ollama list
 curl -s http://localhost:11434/v1/models
 ```

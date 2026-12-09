@@ -240,6 +240,34 @@ async def test_duplicate_tool_call_is_not_executed_again():
     assert dup_msg["role"] == "tool" and "이미 호출" in dup_msg["content"]
 
 
+async def test_call_differing_only_in_result_size_is_duplicate():
+    # 같은 검색어로 limit 만 바꾼 재호출(20 → 100)은 실행하지 않는다. 다른 인자가 바뀌면 실행한다.
+    from mcp_hub.llm.base import LLMResponse, ToolCall, Usage
+
+    first = {"query": "근로시간", "limit": 20}
+    llm = FakeLLM(
+        [
+            tool_step("law__search_law", first, "c1"),
+            LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCall("c2", "law__search_law", {"query": "근로시간", "limit": 100}),
+                    ToolCall("c3", "law__search_law", {"query": "연장근로", "limit": 100}),
+                ],
+                usage=Usage(),
+            ),
+            text_step("끝"),
+        ]
+    )
+    hub = make_hub(llm)
+    events = await collect(hub, QueryRequest(query="q", servers=["law"]))
+    done = events[-1].data
+    assert hub.clients["law"].calls == [("search_law", first), ("search_law", {"query": "연장근로", "limit": 100})]
+    assert [t["error"] for t in done["tool_calls"]] == [None, "duplicate call", None]
+    dup_msg = next(m for m in llm.stream_calls[2]["messages"] if m.get("tool_call_id") == "c2")
+    assert "결과 개수" in dup_msg["content"]
+
+
 async def test_steps_and_timeout_scale_with_routed_servers():
     # 서버 2개로 라우팅 → 기본 4 + 1 = 5단계까지 허용
     steps = [tool_step("law__search_law", {"query": f"q{i}"}, f"c{i}") for i in range(5)] + [text_step("마무리")]
