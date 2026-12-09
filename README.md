@@ -160,6 +160,8 @@ API 전체 명세는 [docs/API.md](docs/API.md)에 있습니다.
 | http://127.0.0.1:8000/redoc | ReDoc. 읽기 전용 문서입니다 |
 | http://127.0.0.1:8000/openapi.json | OpenAPI 스펙. 외부 Agent에 function(tool)으로 등록할 때 씁니다 |
 
+![Swagger UI: admin, query, servers & tools 엔드포인트 목록](docs/images/swagger-ui.png)
+
 1. 오른쪽 위 **Authorize** 버튼을 누르고 `HUB_API_KEYS`의 키(예: `change-me-claude`)를 입력합니다. `Bearer `는 붙이지 않습니다. `HUB_AUTH_ENABLED=false`이면 이 단계는 건너뜁니다.
 2. `POST /v1/query`를 펼치고 **Try it out**을 누릅니다.
 3. 요청 본문을 `{"query": "근로기준법 제60조 연차휴가 내용 알려줘"}`로 바꾸고 **Execute**를 누릅니다.
