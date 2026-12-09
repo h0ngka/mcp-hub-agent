@@ -1,0 +1,8 @@
+#!/bin/sh
+# main 브랜치에 직접 커밋하지 못하게 막는다. 작업 브랜치를 만들어 커밋하고 PR로 머지한다.
+branch=$(git symbolic-ref --short HEAD 2>/dev/null)
+if [ "$branch" = "main" ]; then
+  echo "main 브랜치에는 직접 커밋할 수 없습니다." >&2
+  echo "작업 브랜치를 만든 뒤 커밋하세요: git switch -c feat/<작업이름>" >&2
+  exit 1
+fi

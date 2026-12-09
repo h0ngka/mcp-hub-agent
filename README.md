@@ -13,7 +13,7 @@
                                                     └──▶ bill  (열린국회)
 ```
 
-이 문서만 따라 하면 설치부터 첫 질문까지 해 볼 수 있습니다. 자세한 내용은 맨 아래 [더 읽을 문서](#7-더-읽을-문서)를 보세요.
+이 문서만 따라 하면 설치부터 첫 질문까지 해 볼 수 있습니다. 자세한 내용은 맨 아래 [더 읽을 문서](#8-더-읽을-문서)를 보세요.
 
 ---
 
@@ -213,7 +213,28 @@ SSE는 `start` → `route` → `tool_call`/`tool_result` → `token` … → `do
 - 통계: `최근 5년 우리나라 합계출산율 추이를 알려줘`
 - 국회: `이번 국회에서 발의된 저출산 관련 법률안 목록을 보여줘`
 
-## 7. 더 읽을 문서
+## 7. 함께 작업하는 방법 (브랜치와 PR)
+
+`main`에는 직접 커밋하거나 push하지 않습니다. 작업 브랜치를 만들고 PR로 머지합니다.
+
+```bash
+# 클론한 뒤 한 번: main 직접 커밋·push 를 막는 훅 켜기
+git config core.hooksPath .githooks
+
+# 작업할 때마다
+git switch main && git pull
+git switch -c feat/<작업이름>        # fix/…, docs/…, chore/… 도 씁니다
+# … 수정, 테스트(uv run pytest) …
+git commit -m "변경 내용"
+git push -u origin feat/<작업이름>
+gh pr create --fill                   # GitHub 웹에서 PR을 만들어도 됩니다
+# 리뷰 후 GitHub에서 머지 → 로컬 정리
+git switch main && git pull && git branch -d feat/<작업이름>
+```
+
+훅을 켜면 `main`에서 커밋하거나 원격 `main`으로 push할 때 안내 메시지와 함께 막힙니다. GitHub에도 `main` 브랜치 보호 규칙이 걸려 있어(PR 필수, 강제 push·삭제 금지, 관리자 포함), 훅을 켜지 않아도 원격 `main`으로 직접 push하면 GitHub가 거부합니다.
+
+## 8. 더 읽을 문서
 
 - [docs/API.md](docs/API.md): API 명세 전체, SSE 이벤트, MCP 게이트웨이, 외부 Agent별 연동 요령
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): 개발 환경, 테스트, MCP 서버 추가 방법, 코드 구조, 진행 현황과 검증 기록
