@@ -135,3 +135,35 @@ async def test_client_open_session_connect_failure_maps_to_mcp_call_error():
     with pytest.raises(MCPCallError):
         await asyncio.wait_for(pool.call("x", client.open_session, "t", {}), 10)
     await asyncio.wait_for(pool.aclose(), 5)
+
+
+async def test_cancelled_call_does_not_kill_session():
+    pool = RequestSessions(); opener = FakeOpener(delay=0.2)
+    t = asyncio.create_task(pool.call("library", opener, "slow", {}))
+    await asyncio.sleep(0.05)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    opener.delay = 0
+    res = await asyncio.wait_for(pool.call("library", opener, "next", {}), 2)
+    assert res.text == "next"
+    assert opener.opened == 1
+    await pool.aclose()
+    assert opener.closed == 1
+
+
+async def test_cancelling_aclose_propagates_and_session_still_closes_in_owner_task():
+    pool = RequestSessions(); opener = FakeOpener(delay=0.2)
+    call = asyncio.create_task(pool.call("library", opener, "slow", {}))
+    await asyncio.sleep(0.05)
+    owner_task = pool._owners["library"].task
+    closer = asyncio.create_task(pool.aclose())
+    await asyncio.sleep(0.01)
+    closer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closer
+    await asyncio.wait_for(asyncio.wait([owner_task]), 2)
+    assert not owner_task.cancelled()
+    assert opener.closed == 1
+    assert opener.exit_task is owner_task
+    await call

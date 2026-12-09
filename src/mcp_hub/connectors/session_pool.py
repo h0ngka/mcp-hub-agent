@@ -85,11 +85,14 @@ class RequestSessions:
                     try:
                         result = await session.call_tool(tool, arguments)
                     except MCPCallError as exc:
-                        fut.set_exception(exc)
+                        if not fut.done():  # 호출 중 호출자가 취소했을 수 있다
+                            fut.set_exception(exc)
                     except Exception as exc:  # noqa: BLE001
-                        fut.set_exception(MCPCallError(describe_exception(exc)))
+                        if not fut.done():
+                            fut.set_exception(MCPCallError(describe_exception(exc)))
                     else:
-                        fut.set_result(result)
+                        if not fut.done():
+                            fut.set_result(result)
         except Exception as exc:  # noqa: BLE001 - 열기/닫기 실패(ExceptionGroup 포함)
             owner.error = exc if isinstance(exc, MCPCallError) else MCPCallError(describe_exception(exc))
             log.warning("mcp request session failed: %s", owner.error)
@@ -102,10 +105,11 @@ class RequestSessions:
         owners, self._owners = list(self._owners.values()), {}
         for owner in owners:
             owner.queue.put_nowait(None)
-        for owner in owners:
-            try:
-                await owner.task
-            except BaseException as exc:  # noqa: BLE001 - 소유 태스크 취소/실패는 삼킨다
-                if isinstance(exc, asyncio.CancelledError) and not owner.task.cancelled():
-                    raise  # aclose 자신이 취소된 경우
-                log.debug("session owner ended with %r", exc)
+        tasks = [o.task for o in owners]
+        if tasks:
+            # asyncio.wait 는 aclose 가 취소돼도 소유 태스크를 취소하지 않는다.
+            # 소유 태스크는 센티널을 받아 스스로 세션을 닫고, CancelledError 는 그대로 전파된다.
+            await asyncio.wait(tasks)
+        for task in tasks:
+            if not task.cancelled() and task.exception() is not None:
+                log.debug("session owner ended with %r", task.exception())
