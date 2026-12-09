@@ -40,6 +40,20 @@ curl -s http://localhost:11434/v1/models
 - `LLM_REASONING_EFFORT=none`(생각 모드 끔)은 그대로 두세요. 켜면 생성이 끝없이 길어져 Ollama가 멈춘 적이 있습니다.
 - Ollama가 응답하지 않으면 Ollama를 다시 시작합니다.
 
+### 상태 확인과 로그
+
+```bash
+# 지금 메모리에 올라가 있는 모델 (이름, 크기, CPU/GPU, 언제 내려가는지)
+ollama ps
+
+# Ollama 서버 로그를 실시간으로 보기 (macOS 앱으로 실행한 경우. Ctrl+C 로 종료)
+tail -f ~/.ollama/logs/server.log
+```
+
+- `ollama ps`가 비어 있으면 아직 모델이 올라가지 않은 것입니다. Hub에 첫 질문이 들어오면 그때 올라가며, 이 때문에 첫 질문은 조금 더 걸립니다. 한동안 요청이 없으면 다시 내려갑니다.
+- 질문이 오래 걸리거나 응답이 없을 때 로그를 보면 요청이 Ollama까지 왔는지(`POST "/v1/chat/completions"` 줄), 모델을 올리는 중인지, 오류가 났는지 알 수 있습니다.
+- 터미널에서 `ollama serve`로 직접 실행했다면 로그는 그 터미널 창에 나옵니다.
+
 ## 2. Hub 설치와 실행
 
 Python 3.11 이상이 필요합니다. 패키지 관리는 [uv](https://docs.astral.sh/uv/)를 씁니다.
