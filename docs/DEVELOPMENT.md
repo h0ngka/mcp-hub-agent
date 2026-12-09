@@ -44,6 +44,13 @@ uv run pytest -m integration     # 실서버: law·kosis 원격 MCP + 로컬 Qwe
      auth: { type: bearer, token: "${NEWSVC_TOKEN}" }
      timeout_s: 30
      max_result_chars: 6000
+     # 선택 항목
+     agent_hint: "시스템 프롬프트에 넣을 검색 요령"
+     result_hints: [{tool: some_tool, contains: "결과에 있으면", hint: "결과 뒤에 붙일 안내"}]
+     heavy_tools: [slow_tool]          # heavy_tool_keywords 가 질문에 있을 때만 노출
+     heavy_tool_keywords: [경과, 쟁점]
+     result_drop_fields: [source_hash] # JSON 결과에서 지우고 압축할 필드
+     tool_call_limits: {some_tool: 3}  # 한 요청에서의 최대 호출 횟수
    ```
 2. 비밀값은 `.env`에 넣습니다(`NEWSVC_TOKEN=...`).
 3. `POST /v1/admin/servers/reload`를 호출하면 바뀐 서버만 다시 만들어지고 도구 목록을 다시 받아 옵니다.
@@ -132,6 +139,30 @@ QueryRequest → Orchestrator.run()
 | 정식 명칭으로 찾아도 0건 | 원인은 Qwen이 **띄어쓰기를 지운 것**("청년고용촉진특별법" 0건, "청년고용촉진 특별법" 10건). bill `agent_hint`에 띄어쓰기 유지 규칙 추가 | 제22대 개정안 10건, 소관 위원회, 소위 대안 의결까지 답함 |
 
 남은 문제: 서버 3개를 쓰는 복합 질의("청년 실업률 + 청년고용 법률안")는 6단계 한도에 걸리기 쉽습니다. 이번 실행에서는 KOSIS 조회 1회가 45초를 넘겨 통계 수치가 빠졌고, `explore_issue`(75초)도 힌트를 무시하고 호출됐습니다. 실행할 때마다 결과가 달라집니다.
+
+### 검증 기록 10차 (2026-12-09, 국회 질문 반복 검색)
+증상: "이번 국회에서 발의된 저출산 관련 법률안" 질문에서 qwen4가 검색어만 바꿔("저출산", "저출산 대응", "저출산 정책" …) `search_bills`를 7번 부르고 단계 한도에 걸림(9차 측정 3/3).
+
+원인: `search_bills` 결과 20건이 들여쓰기 JSON으로 15,569자인데 bill `max_result_chars`가 8,000자라, 법안 11건만 남고 맨 끝의 `selection` 안내("완전성 주장이 아님")가 잘려 나갔습니다. 대신 Hub가 붙이는 "결과가 길어 생략됨. **더 좁은 조건으로 다시 조회하세요**"가 남아 모델이 다시 검색했습니다. 법안 한 건(약 780자) 중 약 210자는 답에 쓰지 않는 `official_url`·`source_hash`·`retrieved_at`였습니다.
+
+조치:
+- `result_drop_fields` (servers.yaml, executor): JSON 결과에서 지정 필드를 지우고 공백을 압축합니다. bill은 `official_url`, `source_hash`, `retrieved_at` → 15,569자 → 7,270자, 20건과 `selection`이 모두 남습니다. `documents`(법안 본문)·`id`는 다른 도구가 쓸 수 있어 남겼습니다.
+- 잘림 안내 문구를 "앞부분으로 답할 수 있으면 그대로 답하세요"로 바꿨습니다(모든 서버).
+- `tool_call_limits` (servers.yaml, Orchestrator): 한 요청에서 도구별 최대 실행 횟수. bill `search_bills` 3, `get_bill_status` 3. 넘으면 실행하지 않고 "지금까지의 결과로 답하라"는 안내를 돌려줍니다(`error: "call limit"`).
+- bill `result_hints`: `comprehensive_answer_allowed: false`는 전체가 아닐 수 있다는 뜻일 뿐이니 반복 검색하지 말고 그 점을 밝히라는 안내 추가.
+
+측정(qwen4, 6개 질문 × 3회):
+
+| | 9차 | 10차 |
+|---|---|---|
+| 국회 질문 | 45~93초, 3/3 단계 한도, `search_bills` 실행 7번 | 38~48초, 0/3 단계 한도, 실행 3번 + 한도로 막힘 2번 |
+| 법령+국회 질문 | 3/3 단계 한도 | 1/3 단계 한도 |
+| 6개 합계 평균 | 382초, 단계 한도 9/18 | 319초, 단계 한도 6/18 |
+
+- 국회 답변 3개 모두 "검색 결과는 전체가 아닐 수 있음"을 밝혔습니다.
+- 모델은 여전히 검색어를 바꿔 다시 찾으려 합니다(매번 5번 시도). 안내 문구가 아니라 호출 한도가 막았습니다.
+- 다른 문제: 국회 답변 1개가 제22대 국회를 "제21대"라고 잘못 적었습니다(검색 인자는 `assembly_term: 22`).
+- 같은 브랜치에서 코드 리뷰(9차 PR 포함): 교정 결과를 `str.replace`로 바꾸면 괄호 병기 `(章)`까지 바뀌던 문제를 낱말 단위 교체로 고쳤습니다. 단위 테스트 63개 통과.
 
 ### 검증 기록 9차 (2026-12-09, 한국어 답변의 중국어 섞임 대응)
 qwen4는 한국어 답변 중간에 중국어 낱말을 섞습니다(8차 측정 18개 중 3개).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -41,7 +42,28 @@ class ToolExecution:
 def truncate(text: str, limit: int) -> str:
     if limit <= 0 or len(text) <= limit:
         return text
-    return text[:limit] + f"\n…(결과가 길어 {len(text) - limit}자 생략됨. 더 좁은 조건으로 다시 조회하세요)"
+    # "다시 조회하라"고 쓰면 모델이 검색어만 바꿔 반복 검색했다(2026-12-09, bill search_bills). 받은 부분으로 답하도록 둔다
+    return text[:limit] + f"\n…(결과가 길어 {len(text) - limit}자 생략됨. 앞부분으로 답할 수 있으면 그대로 답하세요)"
+
+
+def compact_json(text: str, drop: list[str] | frozenset[str]) -> str:
+    """JSON 결과면 drop 필드를 (중첩까지) 지우고 공백 없이 다시 쓴다. JSON 이 아니면 그대로 둔다."""
+    try:
+        obj = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(obj, (dict, list)):
+        return text
+    drop = frozenset(drop)
+
+    def strip(x: Any) -> Any:
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in drop}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+
+    return json.dumps(strip(obj), ensure_ascii=False, separators=(",", ":"))
 
 
 class ToolExecutor:
@@ -50,9 +72,11 @@ class ToolExecutor:
         clients: dict[str, ToolCaller],
         max_result_chars: dict[str, int] | None = None,
         result_hints: dict[str, Any] | None = None,
+        result_drop_fields: dict[str, list[str]] | None = None,
     ):
         self.clients = clients
         self.max_result_chars = max_result_chars or {}
+        self.result_drop_fields = {sid: frozenset(f) for sid, f in (result_drop_fields or {}).items() if f}
         # {server_id: callable(tool_name, result_text) -> list[str]}
         self.result_hints = result_hints or {}
 
@@ -87,7 +111,10 @@ class ToolExecutor:
             result = await client.call_tool(tool, call.arguments)
         except MCPCallError as exc:
             return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc))
-        text = truncate(result.text or "(빈 결과)", self.max_result_chars.get(server, 6000))
+        text = result.text or "(빈 결과)"
+        if server in self.result_drop_fields:
+            text = compact_json(text, self.result_drop_fields[server])
+        text = truncate(text, self.max_result_chars.get(server, 6000))
         hint_fn = self.result_hints.get(server)
         if hint_fn:
             hints = hint_fn(tool, result.text or "")

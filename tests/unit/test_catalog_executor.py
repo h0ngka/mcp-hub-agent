@@ -1,3 +1,5 @@
+import json
+
 from mcp_hub.agent.executor import ToolExecutor, truncate
 from mcp_hub.connectors.catalog import ToolCatalog, clean_schema, split_qualified, to_openai_tools
 from mcp_hub.llm.base import ToolCall
@@ -71,3 +73,33 @@ async def test_result_hints_appended():
     r = await ex.run([ToolCall("1", "bill__search_bills", {}), ToolCall("2", "bill__other", {})], allowed)
     assert r[0].text.endswith("[Hub 안내] 띄어쓰기 확인")
     assert "Hub 안내" not in r[1].text
+
+
+async def test_drop_fields_compacts_json_result_before_truncation():
+    # bill search_bills: 들여쓰기된 JSON + 답에 쓰지 않는 필드 때문에 8000자에서 잘려 끝의 selection 안내가 사라졌다
+    raw = json.dumps(
+        {
+            "results": [{"bill_no": str(i), "name": "법안", "source_hash": "f" * 64, "retrieved_at": "2026-12-09"} for i in range(30)],
+            "selection": {"instruction": "not a completeness claim"},
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    bill = FakeMCPClient("bill", {"search_bills": raw})
+    ex = ToolExecutor({"bill": bill}, {"bill": 2000}, result_drop_fields={"bill": ["source_hash", "retrieved_at"]})
+    (r,) = await ex.run([ToolCall("1", "bill__search_bills", {})], {"bill__search_bills"})
+    assert "source_hash" not in r.text and "retrieved_at" not in r.text
+    assert "\n" not in r.text and r.text.count('"bill_no"') == 30  # 압축되어 잘리지 않음
+    assert "selection" in r.text
+
+
+async def test_drop_fields_leaves_non_json_text_alone():
+    law = FakeMCPClient("law", {"get_law_text": "제1조(목적) source_hash 라는 글자"})
+    ex = ToolExecutor({"law": law}, result_drop_fields={"law": ["source_hash"]})
+    (r,) = await ex.run([ToolCall("1", "law__get_law_text", {})], {"law__get_law_text"})
+    assert r.text == "제1조(목적) source_hash 라는 글자"
+
+
+def test_truncate_message_does_not_push_requery():
+    msg = truncate("가" * 50, 10)
+    assert "생략" in msg and "다시 조회하세요" not in msg

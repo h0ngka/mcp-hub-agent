@@ -51,6 +51,14 @@ servers:
     timeout_s: 90
     enabled: true
     max_result_chars: 8000
+    # search_bills 20건이 들여쓰기 JSON 으로 15,569자라 8000자에서 잘리고, 끝의 selection 안내가 사라져
+    # 모델이 검색어만 바꿔 반복 검색했다(2026-12-09). 답에 쓰지 않는 필드를 지우고 압축하면 7,270자.
+    # documents(법안 본문), id 는 다른 도구에서 쓰일 수 있어 지우지 않는다.
+    result_drop_fields: [official_url, source_hash, retrieved_at]
+    # 한 요청에서의 최대 호출 횟수. 넘으면 실행하지 않고 "지금까지의 결과로 답하라"는 안내를 돌려준다
+    tool_call_limits:
+      search_bills: 3
+      get_bill_status: 3
     agent_hint: >-
       [운영 메모] search_bills 는 짧은 키워드보다 법률의 정식 명칭으로 잘 찾는다.
       법률명은 띄어쓰기까지 정식 명칭 그대로 query 와 korean_query 에 넣는다. 공백을 지우면 0건이 된다
@@ -69,6 +77,8 @@ servers:
         hint: >-
           결과가 1건 이상이면: 이 목록에 법안명·발의자·발의일·소관위원회·처리결과가 이미 있습니다. 같은 검색어로 limit 만 바꿔
           다시 검색하지 마세요. 결과 일부가 생략됐어도 받은 목록으로 답하세요. get_bill_status 는 내용이 꼭 필요한 법안 3건 이내로만 부르세요.
+          selection 의 "comprehensive_answer_allowed": false 는 이 목록이 전체가 아닐 수 있다는 뜻일 뿐입니다. 검색어만 바꿔
+          (예: '저출산 대응', '저출산 정책') 같은 주제를 반복 검색하지 말고, 받은 목록으로 답하면서 "검색으로 찾은 주요 법안이며 전체가 아닐 수 있음"이라고 밝히세요.
       - tool: search_bills
         contains: '"returned_count": 0'
         hint: >-

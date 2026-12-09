@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-
 import json
 import logging
 import time
@@ -95,6 +94,27 @@ def _duplicate_execution(call: ToolCall, first_call_id: str, size_only: bool = F
         text=text,
         latency_ms=0,
         error=DUPLICATE,
+    )
+
+
+CALL_LIMIT = "call limit"
+
+
+def _limit_execution(call: ToolCall, limit: int) -> ToolExecution:
+    server, _, tool = call.name.partition("__")
+    return ToolExecution(
+        call_id=call.id,
+        qualified_name=call.name,
+        server=server,
+        tool=tool,
+        arguments=call.arguments,
+        ok=False,
+        text=(
+            f"이 요청에서 {tool} 호출 한도({limit}회)에 도달해 실행하지 않았습니다. "
+            "검색어만 바꿔 같은 주제를 더 찾지 말고, 지금까지의 결과로 답하세요. 결과가 전체가 아닐 수 있으면 그 점을 밝히세요."
+        ),
+        latency_ms=0,
+        error=CALL_LIMIT,
     )
 
 
@@ -277,6 +297,11 @@ class Orchestrator:
             # ── 3) Agent 루프 ──
             final: LLMResponse | None = None
             seen_calls: dict[str, str] = {}  # 호출 키 → 처음 호출한 call_id
+            # servers.yaml tool_call_limits: {server}__{tool} → 한 요청에서 허용하는 최대 실행 횟수
+            call_limits = {
+                f"{cfg.id}__{tool}": n for cfg in available if cfg.id in routed for tool, n in cfg.tool_call_limits.items()
+            }
+            call_counts: dict[str, int] = {}
             while True:
                 if time.monotonic() > deadline:
                     finish = "timeout"
@@ -312,18 +337,29 @@ class Orchestrator:
                         {"call_id": c.id, "name": c.name, "arguments": c.arguments, "step": steps},
                     )
                 # 같은 도구·같은 인자(또는 결과 개수 인자만 다른) 재호출은 실제로 실행하지 않고 안내만 돌려준다
-                fresh, dup_of = [], {}
+                fresh, dup_of, limited = [], {}, {}
                 for c in resp.tool_calls:
                     key, loose = _call_key(c), "~" + _call_key(c, RESULT_SIZE_ARGS)
+                    limit = call_limits.get(c.name)
                     if key in seen_calls:
                         dup_of[c.id] = (seen_calls[key], False)
                     elif loose in seen_calls:
                         dup_of[c.id] = (seen_calls[loose], True)
+                    elif limit is not None and call_counts.get(c.name, 0) >= limit:
+                        limited[c.id] = limit
                     else:
                         seen_calls[key] = seen_calls[loose] = c.id
+                        call_counts[c.name] = call_counts.get(c.name, 0) + 1
                         fresh.append(c)
                 done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed)}
-                results = [done_map[c.id] if c.id in done_map else _duplicate_execution(c, *dup_of[c.id]) for c in resp.tool_calls]
+                results = [
+                    done_map[c.id]
+                    if c.id in done_map
+                    else _limit_execution(c, limited[c.id])
+                    if c.id in limited
+                    else _duplicate_execution(c, *dup_of[c.id])
+                    for c in resp.tool_calls
+                ]
                 for r in results:
                     executions.append(r)
                     yield AgentEvent(

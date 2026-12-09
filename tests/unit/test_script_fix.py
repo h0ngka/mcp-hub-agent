@@ -68,3 +68,17 @@ async def test_fix_answer_script_skips_llm_when_clean():
     fixed, _ = await fix_answer_script(llm, "장(章)별 구성은 다음과 같습니다.")
     assert fixed == "장(章)별 구성은 다음과 같습니다."
     assert llm.fix_calls == []
+
+
+async def test_replaces_whole_words_only_and_keeps_parenthesized_hanja():
+    # '章' 이 괄호 병기와 일반 표기에 모두 나올 때 병기는 그대로, 실패한 낱말 속 부분은 건드리지 않는다
+    answer = "장(章)별 구성, 제1章 총칙\n중소기업体的 지원과 体的 표현"
+    llm = FakeLLM(
+        [],
+        fix_json=[
+            rep({"章": "장", "중소기업体的": "중소기업体内的", "体的": "의"}),
+            rep({"중소기업体的": "중소기업体内的"}),  # 재요청도 실패 → 원래 낱말 유지
+        ],
+    )
+    fixed, _ = await fix_answer_script(llm, answer)
+    assert fixed == "장(章)별 구성, 제1장 총칙\n중소기업体的 지원과 의 표현"

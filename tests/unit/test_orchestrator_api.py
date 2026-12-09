@@ -321,3 +321,23 @@ async def test_script_fix_skipped_for_other_language_and_when_disabled():
         events = await collect(hub, QueryRequest(query="q", servers=["law"], **req_kw))
         assert events[-1].data["answer"] == MIXED_ANSWER
         assert llm.fix_calls == []
+
+
+async def test_tool_call_limit_per_request():
+    # 같은 도구를 검색어만 바꿔 계속 부르는 것을 servers.yaml 의 tool_call_limits 로 막는다
+    llm = FakeLLM(
+        [
+            tool_step("law__search_law", {"query": "저출산"}, "c1"),
+            tool_step("law__search_law", {"query": "저출산 대응"}, "c2"),
+            tool_step("law__search_law", {"query": "저출산 정책"}, "c3"),
+            text_step("끝"),
+        ]
+    )
+    hub = make_hub(llm)
+    hub.clients["law"].config.tool_call_limits = {"search_law": 2}
+    events = await collect(hub, QueryRequest(query="q", servers=["law"]))
+    done = events[-1].data
+    assert [q for _, q in hub.clients["law"].calls] == [{"query": "저출산"}, {"query": "저출산 대응"}]
+    assert [t["error"] for t in done["tool_calls"]] == [None, None, "call limit"]
+    limit_msg = next(m for m in llm.stream_calls[3]["messages"] if m.get("tool_call_id") == "c3")
+    assert "2회" in limit_msg["content"] and "지금까지의 결과" in limit_msg["content"]
