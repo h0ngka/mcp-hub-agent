@@ -31,7 +31,8 @@
 ## 3. Hub가 내 키와 GPU를 대신 쓰게 해 주는 통로가 됨
 Hub에 닿는 사람은 누구나 Hub에 설정된 법령 키, 국회 개인 링크, 로컬 GPU를 쓰게 됩니다.
 
-- `HUB_HOST=0.0.0.0`으로 내부망에 열면 `HUB_AUTH_ENABLED=true`로 인증을 켭니다. 키는 사용자(또는 외부 Agent)마다 따로 발급합니다(`HUB_API_KEYS`는 쉼표로 여러 개).
+- `HUB_HOST=0.0.0.0`으로 내부망에 열면 `HUB_AUTH_ENABLED=true`로 인증을 켭니다. 키는 사용자(또는 외부 Agent)마다 따로 발급합니다(`HUB_API_KEYS="이름:키,이름:키"`). 이름이 로그에 남아 누가 썼는지 구분됩니다.
+- **`HUB_AUTH_ENABLED=true`여도 `HUB_API_KEYS`가 비어 있으면 인증 없이 열립니다**(`settings.api_key_map`이 빈 값이면 REST는 `anonymous`, `/mcp`는 통과). 인증을 켰으면 키가 하나 이상 들어 있는지 함께 확인합니다.
 - REST(`/v1/*`)와 MCP 게이트웨이(`/mcp`)는 같은 API Key로 인증합니다(`Authorization: Bearer` 또는 `X-API-Key`). 한쪽만 막는 설정은 없습니다.
 - 인터넷에 공개할 때(예: Gemini 앱의 Custom apps)는 공개 HTTPS 주소와 OAuth가 필요합니다. **인증을 끈 채 공개하지 않습니다.** OAuth는 아직 구현하지 않았습니다.
 - 요청 수 제한(rate limit)은 아직 없습니다. 키가 새면 키를 바꾸는 것 말고는 막을 방법이 없습니다.
@@ -81,7 +82,7 @@ Qwen 생각 모드를 켜자 생성이 끝나지 않아 Ollama가 멈춘 적이 
 ## 체크리스트
 - [ ] `.env` 값을 채팅, 로그, 스크린샷, AI 에이전트 출력에 남기지 않았다
 - [ ] 새 MCP 서버 URL에 토큰이나 키가 들어 있으면 로그와 응답에서 가려지는지 확인했다
-- [ ] Hub를 내부망에 열 때 인증을 켜고 사람마다 다른 키를 줬다
+- [ ] Hub를 내부망에 열 때 인증을 켜고 `HUB_API_KEYS`에 사람마다 다른 키를 넣었다
 - [ ] 인터넷 공개는 HTTPS와 OAuth를 갖춘 뒤에만 한다
 - [ ] 새 MCP 서버의 운영 주체, `timeout_s`, `tool_call_limits`를 정하고 4번 표에 추가했다
 - [ ] 공개 저장소에 올리는 문서와 이미지를 점검했다
