@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
@@ -82,6 +83,34 @@ def _content_to_text(content: list[Any]) -> str:
         else:
             parts.append(str(item))
     return "\n".join(parts)
+
+
+def to_tool_result(result: Any) -> ToolResult:
+    structured = getattr(result, "structuredContent", None)
+    text = _content_to_text(result.content)
+    if not text and structured is not None:
+        text = json.dumps(structured, ensure_ascii=False)
+    return ToolResult(text=text, structured=structured, is_error=bool(result.isError))
+
+
+class BoundSession:
+    """열린 MCP 세션에 묶인 도구 호출기. MCPServerClient.call_tool 과 같은 검사·처리를 한다."""
+
+    def __init__(self, client: "MCPServerClient", session: ClientSession):
+        self._client = client
+        self._session = session
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
+        client = self._client
+        if not client.config.tool_allowed(name):
+            raise MCPCallError(f"tool not allowed: {name}")
+        try:
+            with anyio.fail_after(client.config.timeout_s):
+                result = await self._session.call_tool(name, arguments)
+        except Exception as exc:  # noqa: BLE001
+            raise client._fail(exc) from exc
+        client._ok()
+        return to_tool_result(result)
 
 
 class MCPServerClient:
@@ -165,8 +194,22 @@ class MCPServerClient:
         except Exception as exc:  # noqa: BLE001
             raise self._fail(exc) from exc
         self._ok()
-        structured = getattr(result, "structuredContent", None)
-        text = _content_to_text(result.content)
-        if not text and structured is not None:
-            text = json.dumps(structured, ensure_ascii=False)
-        return ToolResult(text=text, structured=structured, is_error=bool(result.isError))
+        return to_tool_result(result)
+
+    @asynccontextmanager
+    async def open_session(self) -> AsyncIterator[BoundSession]:
+        """요청 단위로 유지할 세션. RequestSessions 의 소유 태스크 안에서 열고 닫아야 한다.
+
+        열기(연결+initialize)에만 timeout_s 를 적용하고, 열린 뒤에는 호출마다 BoundSession 이 적용한다.
+        """
+        opened = False
+        try:
+            with anyio.fail_after(self.config.timeout_s) as scope:
+                async with self._session() as session:
+                    scope.deadline = math.inf
+                    opened = True
+                    yield BoundSession(self, session)
+        except Exception as exc:  # noqa: BLE001
+            if opened:
+                raise
+            raise self._fail(exc) from exc

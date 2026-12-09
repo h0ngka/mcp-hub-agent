@@ -36,6 +36,7 @@ class ServerConfig(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     auth: AuthConfig = Field(default_factory=AuthConfig)
     timeout_s: float = 30
+    session_mode: Literal["per_call", "per_request"] = "per_call"
     enabled: bool = True
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
