@@ -404,3 +404,16 @@ async def test_orchestrator_closes_request_session_on_exception():
     events = await collect(hub, _library_req())
     assert events[-1].data["finish_reason"] == "error"
     assert lib.opened == 1 and lib.closed == 1
+
+
+async def test_done_and_events_have_no_secret():
+    secret = "pw-fake-1234"
+    llm = FakeLLM([tool_step("law__search_law", {"query": "{{GMLIB_PW}}"}), text_step("끝")])
+    hub = make_hub(llm)
+    hub.clients["law"]._tools["search_law"] = f"결과 {secret}"
+    hub._executor = ToolExecutor(hub.clients, secrets={"law": {"GMLIB_PW": secret}})
+    events = await collect(hub, QueryRequest(query="연차휴가 규정?"))
+    blob = json.dumps([e.data for e in events], ensure_ascii=False)
+    assert secret not in blob and "{{GMLIB_PW}}" in blob
+    assert hub.clients["law"].calls[0][1]["query"] == secret
+    assert secret not in json.dumps(llm.stream_calls[1]["messages"], ensure_ascii=False)

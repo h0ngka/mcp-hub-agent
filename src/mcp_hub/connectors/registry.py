@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _ID_PATTERN = re.compile(r"^[a-z0-9_]+$")
+_SECRET_NAME_PATTERN = re.compile(r"^[A-Z0-9_]+$")
 
 
 class AuthConfig(BaseModel):
@@ -50,6 +51,28 @@ class ServerConfig(BaseModel):
     result_drop_fields: list[str] = Field(default_factory=list)
     # 한 요청에서 도구별 최대 호출 횟수(예: {search_bills: 3}). 넘는 호출은 실행하지 않고 안내만 돌려준다
     tool_call_limits: dict[str, int] = Field(default_factory=dict)
+    # 결과 텍스트에서 하나라도 매치되는 줄을 지우는 정규식(예: 접근성 스냅샷의 의미 없는 줄)
+    result_drop_lines: list[str] = Field(default_factory=list)
+    # 이름 → 값. LLM 은 {{이름}} 자리표시자만 쓰고 Hub 가 MCP 호출 직전에 값을 넣는다. 값은 결과·오류에서 ***로 가린다
+    secrets: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("result_drop_lines")
+    @classmethod
+    def _check_drop_lines(cls, v: list[str]) -> list[str]:
+        for pattern in v:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"invalid result_drop_lines regex {pattern!r}: {exc}") from exc
+        return v
+
+    @field_validator("secrets")
+    @classmethod
+    def _check_secret_names(cls, v: dict[str, str]) -> dict[str, str]:
+        for name in v:
+            if not _SECRET_NAME_PATTERN.match(name):
+                raise ValueError(f"invalid secret name {name!r}: use [A-Z0-9_]")
+        return v
 
     def hints_for(self, tool_name: str, result_text: str) -> list[str]:
         return [h.hint for h in self.result_hints if h.tool == tool_name and h.contains in result_text]

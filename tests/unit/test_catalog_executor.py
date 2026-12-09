@@ -152,3 +152,101 @@ async def test_executor_same_session_calls_run_one_at_a_time():
     assert [x.ok for x in r] == [True, True]
     assert lib.max_concurrent == 1
     assert [a for _, a in lib.session_calls] == [{"ref": "a"}, {"ref": "b"}]
+
+
+SECRET = "pw-fake-1234"
+
+
+async def test_executor_sends_real_value_but_records_placeholder():
+    lib = FakeMCPClient("library", {"browser_type": f'textbox "비밀번호": {SECRET}'})
+    ex = ToolExecutor({"library": lib}, secrets={"library": {"GMLIB_PW": SECRET}})
+    (r,) = await ex.run([ToolCall("1", "library__browser_type", {"text": "{{GMLIB_PW}}"})], {"library__browser_type"})
+    assert lib.calls[0][1]["text"] == SECRET
+    assert r.arguments["text"] == "{{GMLIB_PW}}"
+    assert SECRET not in r.text and SECRET not in r.preview
+    assert "***" in r.text
+
+
+async def test_executor_injects_into_per_request_session():
+    lib = FakeMCPClient("library", {"browser_type": "ok"})
+    ex = ToolExecutor({"library": lib}, per_request_servers={"library"}, secrets={"library": {"GMLIB_PW": SECRET}})
+    s = RequestSessions()
+    try:
+        (r,) = await ex.run([ToolCall("1", "library__browser_type", {"text": "{{GMLIB_PW}}"})], {"library__browser_type"}, s)
+    finally:
+        await s.aclose()
+    assert lib.session_calls[0][1]["text"] == SECRET
+    assert r.arguments["text"] == "{{GMLIB_PW}}"
+
+
+async def test_executor_redacts_secret_in_error_message():
+    from mcp_hub.connectors.client import MCPCallError
+
+    class Boom(FakeMCPClient):
+        async def call_tool(self, name, arguments):
+            raise MCPCallError(f"typing {arguments['text']} failed")
+
+    lib = Boom("library", {"browser_type": ""})
+    ex = ToolExecutor({"library": lib}, secrets={"library": {"GMLIB_PW": SECRET}})
+    (r,) = await ex.run([ToolCall("1", "library__browser_type", {"text": "{{GMLIB_PW}}"})], {"library__browser_type"})
+    assert not r.ok
+    assert SECRET not in r.text and SECRET not in (r.error or "") and SECRET not in r.preview
+
+
+async def test_executor_redacts_secret_in_is_error_result():
+    from mcp_hub.connectors.client import ToolResult
+
+    class ErrRes(FakeMCPClient):
+        async def call_tool(self, name, arguments):
+            return ToolResult(text=f"bad {SECRET}", is_error=True)
+
+    lib = ErrRes("library", {"t": ""})
+    ex = ToolExecutor({"library": lib}, secrets={"library": {"GMLIB_PW": SECRET}})
+    (r,) = await ex.run([ToolCall("1", "library__t", {})], {"library__t"})
+    assert SECRET not in r.text and SECRET not in (r.error or "")
+
+
+async def test_hint_contains_check_uses_redacted_text():
+    from mcp_hub.connectors.registry import ResultHint, ServerConfig
+
+    cfg = ServerConfig(id="library", name="l", url="u", result_hints=[ResultHint(tool="t", contains=SECRET, hint="누출")])
+    lib = FakeMCPClient("library", {"t": f"x {SECRET}"})
+    ex = ToolExecutor({"library": lib}, None, {"library": cfg.hints_for}, secrets={"library": {"GMLIB_PW": SECRET}})
+    (r,) = await ex.run([ToolCall("1", "library__t", {})], {"library__t"})
+    assert "Hub 안내" not in r.text
+
+
+async def test_drop_lines_applied_before_truncate():
+    raw = "- heading\n  - generic\n- button A\n  - generic  \n- link B"
+    lib = FakeMCPClient("library", {"snap": raw})
+    ex = ToolExecutor({"library": lib}, {"library": 1000}, result_drop_lines={"library": [r"^\s*- generic\s*$"]})
+    (r,) = await ex.run([ToolCall("1", "library__snap", {})], {"library__snap"})
+    assert r.text == "- heading\n- button A\n- link B"
+
+
+def test_drop_lines_function():
+    import re
+
+    from mcp_hub.agent.executor import drop_lines
+
+    assert drop_lines("a\nb\nc", [re.compile("^b$")]) == "a\nc"
+    assert drop_lines("a\nb", []) == "a\nb"
+
+
+def test_invalid_drop_line_regex_rejected():
+    import pytest
+
+    from mcp_hub.connectors.registry import ServerConfig
+
+    with pytest.raises(ValueError):
+        ServerConfig(id="x", name="x", url="u", result_drop_lines=["("])
+
+
+def test_secret_name_validated():
+    import pytest
+
+    from mcp_hub.connectors.registry import ServerConfig
+
+    assert ServerConfig(id="x", name="x", url="u", secrets={"GMLIB_PW": "v"}).secrets == {"GMLIB_PW": "v"}
+    with pytest.raises(ValueError):
+        ServerConfig(id="x", name="x", url="u", secrets={"bad-name": "v"})

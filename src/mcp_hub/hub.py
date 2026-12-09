@@ -87,6 +87,8 @@ class Hub:
             {sid: c.config.hints_for for sid, c in new.items() if c.config.result_hints},
             {sid: c.config.result_drop_fields for sid, c in new.items() if c.config.result_drop_fields},
             {sid for sid, c in new.items() if c.config.session_mode == "per_request"},
+            {sid: c.config.secrets for sid, c in new.items() if c.config.secrets},
+            {sid: c.config.result_drop_lines for sid, c in new.items() if c.config.result_drop_lines},
         )
         return changes
 
