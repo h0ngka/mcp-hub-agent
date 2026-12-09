@@ -28,12 +28,31 @@ def test_parse_servers_and_validation():
 
 
 def test_shipped_servers_yaml_loads():
-    servers = load_servers("config/servers.yaml", env={"BILL_MCP_URL": "https://x/p/mcp", "LAW_OC": "oc"})
+    servers = load_servers(
+        "config/servers.yaml",
+        env={"BILL_MCP_URL": "https://x/p/mcp", "LAW_OC": "oc", "GMLIB_ID": "fake-id", "GMLIB_PW": "fake-pw"},
+    )
     ids = [s.id for s in servers]
-    assert ids == ["law", "kosis", "bill"]
+    assert ids == ["law", "kosis", "bill", "library"]
     assert servers[2].url == "https://x/p/mcp"
     assert servers[0].url == "https://mcp.gomdori.app/law?oc=oc"
     assert build_headers(servers[0].auth) == {}
+
+
+def test_shipped_library_server_config():
+    env = {"GMLIB_ID": "fake-id", "GMLIB_PW": "fake-pw"}
+    lib = {s.id: s for s in load_servers("config/servers.yaml", env=env)}["library"]
+    assert lib.url == "http://127.0.0.1:8931/mcp"  # PLAYWRIGHT_MCP_URL 이 없으면 기본값
+    assert lib.session_mode == "per_request"
+    assert lib.secrets == {"GMLIB_ID": "fake-id", "GMLIB_PW": "fake-pw"}
+    assert lib.route_requires_keywords == ["예약"]
+    assert lib.gateway_passthrough is False and lib.requires_api_key is True and lib.repeat_call_guard is False
+    assert "browser_handle_dialog" in lib.tool_allowlist and not lib.tool_allowed("browser_evaluate")
+    assert lib.tool_call_limits["browser_fill_form"] == 1
+    # 자리표시자만 안내하고 실제 값은 프롬프트에 들어가지 않는다
+    assert "{{GMLIB_ID}}" in lib.agent_hint and "{{GMLIB_PW}}" in lib.agent_hint
+    assert "fake-pw" not in lib.agent_hint
+    assert lib.hints_for("browser_click", "alert: 아이디 또는 비밀번호가 틀립니다.")
 
 
 def test_tool_allow_deny():

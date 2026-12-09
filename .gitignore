@@ -7,3 +7,6 @@ dist/
 *.egg-info/
 .DS_Store
 .vscode/
+
+# Playwright MCP 를 저장소에서 띄웠을 때 생기는 스냅샷·로그
+.playwright-mcp/

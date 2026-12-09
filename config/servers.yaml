@@ -88,3 +88,128 @@ servers:
     # 1분 이상 걸리는 조사 도구: 심사·토론 경과를 묻는 질의에서만 노출
     heavy_tools: [explore_issue, start_research]
     heavy_tool_keywords: [경과, 논의, 토론, 찬반, 심사, 심의, 회의록, 발언, 쟁점, 입법과정, 입법 과정]
+
+  - id: library
+    name: 광명시도서관 예약 (Playwright)
+    # 로컬 Playwright MCP(scripts/run_playwright_mcp.sh, @playwright/mcp@0.0.86)를 브라우저로 조작한다. Hub 가 띄우지 않는다.
+    # 사이트 구조는 2026-12-09 탐색 기준(docs/DEVELOPMENT.md). 화면이 바뀌면 agent_hint·result_hints·result_drop_lines 를 고친다.
+    url: "${PLAYWRIGHT_MCP_URL:-http://127.0.0.1:8931/mcp}"
+    description: "광명시 하안도서관 책 예약: 도서관 사이트에 로그인해 소장 도서를 검색하고 예약한다(실제 예약이 실행됨)"
+    keywords: [예약, 도서관, 하안도서관, 책]
+    # 쓰기 작업 서버: "예약"이 들어간 질의에서만 라우팅 후보. fallback·혼합 라우팅에서는 빠진다
+    route_requires_keywords: [예약]
+    auth: {type: none}
+    timeout_s: 60
+    # 한 요청 = 한 MCP 세션 = 한 브라우저 컨텍스트(--isolated). 로그인 상태가 요청 안에서만 이어진다
+    session_mode: per_request
+    max_steps: 20
+    agent_timeout_s: 300
+    # 다른 페이지에서 browser_snapshot 을 다시 부르는 것은 정상 호출이라 반복 차단을 끄고 tool_call_limits 로 막는다
+    repeat_call_guard: false
+    gateway_passthrough: false
+    requires_api_key: true
+    max_result_chars: 12000
+    secrets: {GMLIB_ID: "${GMLIB_ID}", GMLIB_PW: "${GMLIB_PW}"}
+    # 0.0.86 의 tools/list 기준. 파일 업로드·JS 실행(browser_evaluate, browser_run_code_unsafe)·탭·네트워크 도구는 노출하지 않는다.
+    # 로그인 실패·예약 확인은 alert/confirm 대화상자로 뜨므로 browser_handle_dialog 가 필요하다(대화상자가 떠 있으면 다른 도구가 모두 실패)
+    tool_allowlist: [browser_navigate, browser_snapshot, browser_click, browser_type, browser_fill_form, browser_select_option, browser_wait_for, browser_press_key, browser_handle_dialog]
+    # 로그인 입력은 한 번만(3회 실패 시 계정 일시 잠김). 예약 버튼·대화상자 반복 방지
+    tool_call_limits: {browser_click: 8, browser_navigate: 6, browser_fill_form: 1, browser_type: 2, browser_handle_dialog: 3}
+    # 접근성 스냅샷에서 답에 쓰지 않는 줄: 링크 주소, 이름 없는 컨테이너 줄, 구분자, 표지·분류 이미지, 정렬·출력건수 옵션,
+    # 검색 조건 옵션, 도서관 필터 체크박스(이름·건수 줄은 남김), 목록 도구 링크, 푸터 주소·전화, 검색 도움말.
+    # 불편한 편의점 하안 검색(6건) 18,870자 → 6,105자, 전체 도서관 검색 29,906자 → 9,932자.
+    # 수령 도서관 선택 같은 다른 combobox 의 option 은 지우지 않는다
+    result_drop_lines:
+      - '^\s*- /url: '
+      - '^\s*- (generic|term|definition|list|listitem|group|emphasis|link|strong|heading \[level=\d\]|rowgroup|row|cell) \[ref=\w+\]( \[cursor=pointer\])?:?$'
+      - '^\s*- emphasis \[ref=\w+\]: "\|"$'
+      - '^\s*- img "[^"]*" \[ref=\w+\]$'
+      - '^\s*- option "(출력 \d+건|정확도 순|(등록일|책제목|저자|발행자|발행년) (내림|오름)차순)"'
+      - '^\s*- option "(전체|제목|저자|발행처|키워드)"'
+      - '^\s*- checkbox "[^"]* 도서 ?선택"'
+      - '^\s*- checkbox "[^"]*도서관"( \[checked\])? \[ref=\w+\]$'
+      - '^\s*- link "(청구기호 출력|관심도서 담기|관심도서 목록|선택엑셀 다운로드|전체선택|선택취소|다국어 입력기|상세검색|marc 보기)"'
+      - '^\s*- generic \[ref=\w+\]: (Tel|Fax)\. '
+      - '^\s*- generic \[ref=\w+\]: 경기도 광명시 '
+      - '^\s*- (paragraph|cell|heading) .*(검색 연산자|기본 연산자|간략목록|간략 목록|목차자료|초록자료|표제사항)'
+    agent_hint: >-
+      [운영 메모: 광명시도서관 gmlib.gm.go.kr]
+      (도구) browser_navigate·browser_click 결과에는 페이지 요소(ref)가 없다. 이동하거나 누른 뒤에는 browser_snapshot 을 불러
+      ref 를 얻고, 그 ref 로만 누르거나 입력한다. 결과에 "Modal state"(alert·confirm 대화상자)가 보이면 그 문구를 읽고
+      browser_handle_dialog 로 닫는다. 대화상자가 떠 있으면 다른 도구는 모두 실패한다.
+      (검색) 로그인 없이 된다. 하안도서관 한정 검색 URL로 바로 이동한다:
+      https://gmlib.gm.go.kr/dls_le/index.php?mod=wdDataSearch&act=searchIList&item=total&word=검색어&manageCode[MB]=MB
+      (검색어의 띄어쓰기는 +, 제목만 찾을 때 item=title). 결과 항목마다 제목·저자·발행처·발행년·청구기호·소장기관·자료실과
+      상태(대출가능 / 대출중 / 대출중(예약 N 명))가 나온다. "총 0권(개)"·"검색된 자료가 없습니다"는 하안에 없다는 뜻이다.
+      이때만 manageCode 를 뺀 전체 도서관 URL로 한 번 더 검색해 도서관 이름 옆 (건수)로 다른 분관 소장을 확인한다.
+      (조회와 예약 구분) 질의에 예약해 달라는 요청이 없으면(있어?, 대출 가능해?, 검색만) 로그인하지 말고 검색 결과의
+      하안 소장 여부·대출 상태만 답한다.
+      (판정) 하안도서관 소장본만 예약한다. 다른 분관에만 있으면 "○○도서관에 있음"만 알리고 예약하지 않는다.
+      같은 작품의 판본이 여러 개(개정판·연도별·큰글자책)면 지금 예약 가능한 것 중 발행년이 가장 최근인 것을 고른다.
+      제목·저자·발행처·발행년이 같고 청구기호 끝(=2, =3)만 다르면 같은 책의 복본이다. 상·하권이나 "제목. 2"처럼 권이
+      나뉘었는데 질의에 권이 없으면 어느 권인지 되묻고 예약하지 않는다. 질의에 저자·출판사가 있으면 그것으로 좁힌다.
+      제목이 다른 작품이 여럿 남으면 후보(제목·저자·발행처·발행년)를 돌려주고 멈춘다.
+      상태가 "대출가능"이고 "도서 예약불가"로 표시된 자료는 서가에 있어 예약할 수 없다. 예약하지 말고 지금 대출할 수
+      있다고 답한다. 예약은 "대출중" 자료의 "대출예약" 링크로만 한다.
+      (예약 절차) 1) 로그인 페이지 https://gmlib.gm.go.kr/front/index.php?g_page=member&m_page=member01 로 이동해
+      snapshot 후, browser_fill_form 한 번으로 아이디 칸(textbox "아이디")에 {{GMLIB_ID}}, 비밀번호 칸(textbox "비밀번호")에
+      {{GMLIB_PW}} 를 그대로 넣고 "로그인 LOGIN" 버튼을 누른다. 실제 값을 추측하거나 다른 값을 넣지 않는다.
+      로그인은 한 번만 시도한다(3회 실패하면 계정이 잠긴다). 2) 하안 한정 검색 URL로 이동해 snapshot 으로 판정한다.
+      3) 고른 항목의 "대출예약" 링크를 한 번만 누른다. 4) 확인 대화상자가 뜨면 내용이 이 책의 예약인지 확인하고 수락한다.
+      수령 도서관을 고르는 화면이 나오면 하안도서관을 고른다. 5) 대화상자나 화면의 완료 문구로 성공을 확인한다.
+      "무인대출예약", "상호대차", "관심도서 담기"는 누르지 않는다.
+      (답) 완료 문구를 확인한 경우에만 "예약했습니다"라고 답한다. 확인하지 못했으면 확인하지 못했다고 답한다.
+      답에는 책 제목·저자·발행처·발행년과 하안도서관 상태를 적는다.
+    # 결과 바로 뒤 안내. 로그인 실패 문구는 2026-12-09 실측, 예약 관련 문구는 로그인 확인 전이라 흔한 표현으로 둔다(실측 후 보정)
+    result_hints:
+      - tool: browser_click
+        contains: '아이디 또는 비밀번호가 틀립니다'
+        hint: &login_fail >-
+          로그인 실패입니다. 대화상자를 browser_handle_dialog 로 닫고, 로그인을 다시 시도하지 마세요(3회 실패 시 계정이 잠깁니다).
+          "도서관 로그인에 실패해 예약하지 못했습니다(아이디·비밀번호 확인 필요)"라고 답하세요.
+      - tool: browser_press_key
+        contains: '아이디 또는 비밀번호가 틀립니다'
+        hint: *login_fail
+      - tool: browser_type
+        contains: '아이디 또는 비밀번호가 틀립니다'
+        hint: *login_fail
+      - tool: browser_snapshot
+        contains: '아이디 또는 비밀번호가 틀립니다'
+        hint: *login_fail
+      - tool: browser_snapshot
+        contains: '도서 예약불가'
+        hint: >-
+          "도서 예약불가"가 붙은 항목은 서가에 있는(대출가능) 자료라 예약할 수 없습니다. 그 항목은 예약하지 말고
+          "하안도서관에서 지금 대출할 수 있음"으로 답하세요. 예약은 "대출중" 항목의 "대출예약" 링크로만 합니다.
+      - tool: browser_snapshot
+        contains: '검색된 자료가 없습니다'
+        hint: >-
+          검색 결과가 0건입니다. 하안 한정 검색이었다면 manageCode 를 뺀 전체 도서관 URL로 한 번만 다시 검색해
+          다른 분관 소장 여부를 확인하고, 다른 분관에만 있으면 그 도서관 이름을 알리고 예약하지 마세요.
+      - tool: browser_click
+        contains: '이미 예약'
+        hint: &already >-
+          이미 예약된 자료입니다. 다시 누르거나 다른 복본을 예약하지 말고 "이미 예약되어 있습니다"라고 답하세요.
+      - tool: browser_handle_dialog
+        contains: '이미 예약'
+        hint: *already
+      - tool: browser_click
+        contains: '예약할 수 없'
+        hint: &unavailable >-
+          예약할 수 없다는 안내입니다. 재시도하지 말고 화면·대화상자에 나온 사유 그대로 "예약할 수 없습니다(사유)"라고 답하세요.
+      - tool: browser_handle_dialog
+        contains: '예약할 수 없'
+        hint: *unavailable
+      - tool: browser_click
+        contains: '예약불가'
+        hint: *unavailable
+      - tool: browser_handle_dialog
+        contains: '예약불가'
+        hint: *unavailable
+      - tool: browser_click
+        contains: '초과'
+        hint: &limit >-
+          예약 한도 초과 안내입니다. 재시도하지 말고 "예약 가능 권수를 초과해 예약하지 못했습니다"라고 답하세요.
+      - tool: browser_handle_dialog
+        contains: '초과'
+        hint: *limit

@@ -27,6 +27,18 @@ uv run uvicorn mcp_hub.main:app --host 127.0.0.1 --port 8000
 - Swagger UI는 http://127.0.0.1:8000/docs 에서 엽니다.
 - 상태는 `curl -H "Authorization: Bearer <키>" localhost:8000/v1/servers`로 확인합니다.
 
+### Playwright MCP (library 서버, 도서관 예약)
+`library` 서버는 로컬 Playwright MCP를 브라우저로 조작합니다. Hub는 이 프로세스를 띄우지 않으므로 Ollama처럼 따로 띄웁니다.
+```bash
+scripts/run_playwright_mcp.sh        # http://127.0.0.1:8931/mcp (PLAYWRIGHT_MCP_URL), Node.js·npx 필요
+```
+- 버전은 `@playwright/mcp@0.0.86`으로 고정합니다(2026-12-09 확인). 올릴 때는 `--help`와 `tools/list`로 옵션과 도구 이름을 다시 확인하고 `servers.yaml`의 `tool_allowlist`를 맞춥니다.
+- 옵션: `--headless --isolated`(MCP 세션마다 메모리 프로필), `--allowed-origins https://gmlib.gm.go.kr`(외부 글꼴·통계 스크립트만 막히고 사이트는 정상 동작, 보안 경계는 아님), `--no-webmcp`, `--image-responses omit`, `--output-dir`(동작마다 남는 스냅샷 `.yml`·콘솔 로그를 저장소 밖 `$TMPDIR/playwright-mcp-output`에 둠). 디버깅 때만 `--headless`를 빼고 띄웁니다.
+- 0.0.86에는 `--secrets <dotenv 파일>` 옵션이 있지만 Hub의 `{{GMLIB_ID}}`/`{{GMLIB_PW}}` 자리표시자 주입·결과 가리기(Task 3)와 겹치므로 쓰지 않습니다.
+- 확인: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8931/mcp`가 400을 돌려주면 떠 있는 것입니다(연결 거부가 아님).
+- `library`는 `requires_api_key: true`라서 `HUB_AUTH_ENABLED=false`이거나 `HUB_API_KEYS`가 비어 있으면 `missing_credentials`로 비활성됩니다.
+- 0.0.86에서는 `browser_navigate`·`browser_click` 결과에 스냅샷이 들어 있지 않고 파일 링크만 옵니다. ref는 `browser_snapshot`을 부른 뒤에만 쓸 수 있습니다("Ref e29 not found in the current page snapshot"). `agent_hint`에 이 순서를 적었습니다.
+
 ## 3. 테스트
 ```bash
 uv run pytest                    # 단위 테스트 (가짜 LLM/MCP, 네트워크 불필요)
@@ -96,6 +108,7 @@ QueryRequest → Orchestrator.run()
 - `.env` 값은 시작할 때 OS 환경변수로 올라가고, `servers.yaml`의 `${VAR}` 치환에 쓰입니다.
 - law: `LAW_OC`를 URL 쿼리 `?oc=`로 보냅니다(`https://mcp.gomdori.app/law?oc=${LAW_OC}`). 다만 키가 없거나 잘못돼도 서버가 똑같이 응답하므로(서버 쪽 기본 키로 추정) 실제로 적용되는지는 결과로 확인할 수 없습니다. `/v1/servers`에는 쿼리를 `?***`로, 로그에는 `oc=***`로 가려서 보여줍니다.
 - bill: `BILL_MCP_URL`(호환용 개인 링크)이 비어 있으면 `missing_credentials` 상태로 비활성됩니다. `/v1/servers`에는 URL의 긴 경로 조각과 쿼리를 `***`로 가려서 보여줍니다.
+- library: `GMLIB_ID`, `GMLIB_PW`는 `servers.yaml`의 `secrets`로만 쓰입니다. LLM은 `{{GMLIB_ID}}`/`{{GMLIB_PW}}`만 보고 Hub가 MCP 호출 직전에 값을 넣습니다. 사이트는 로그인 3회 실패 시 계정을 일시 잠그므로 `tool_call_limits`로 `browser_fill_form`을 1회로 막았습니다.
 
 ## 8. 진행 현황
 | Phase | 상태 |
@@ -108,6 +121,18 @@ QueryRequest → Orchestrator.run()
 | P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
 | P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
+| 도서관 예약(library) | 🔶 Hub 기능(Task 1~6) ✅, Playwright MCP 0.0.86 등록·검색 경로 ✅ / ⬜ 로그인·예약 경로(검증 기록 11차 참고) |
+
+### 검증 기록 11차 (2026-12-09, library 서버: Playwright MCP 등록과 하안도서관 사이트 탐색)
+- Playwright MCP `@playwright/mcp@0.0.86` 도구 25개 중 9개만 노출: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_wait_for`, `browser_press_key`, `browser_handle_dialog`. 로그인 실패 등은 alert 대화상자로 떠서, 대화상자가 떠 있는 동안 다른 도구가 모두 실패하므로(`does not handle the modal state`) `browser_handle_dialog`를 추가했습니다.
+- 사이트에서 확인한 것(로그인 전 화면 기준):
+  - 로그인: `https://gmlib.gm.go.kr/front/index.php?g_page=member&m_page=member01`, textbox "아이디"·"비밀번호", 버튼 "로그인 LOGIN"(일반 POST, 비밀번호 가공 없음). 실패 시 alert "아이디 또는 비밀번호가 틀립니다. N회 실패하였습니다. 3회이상 실패 시 일시적으로 로그인이 제한이 됩니다."
+  - 하안 한정 검색: `https://gmlib.gm.go.kr/dls_le/index.php?mod=wdDataSearch&act=searchIList&item=total&word=<검색어>&manageCode[MB]=MB`. 자료검색 페이지(`/front/…search01`)는 이 페이지를 iframe으로 감싸므로 직접 열면 스냅샷이 18.9천 자로 줄어듭니다(감싼 페이지 30.5천 자). `manageCode`를 빼면 전체 도서관 검색이며 도서관 이름 옆에 (건수)가 나옵니다.
+  - 결과 항목: 제목, 저자, 발행처, 발행년, 청구기호(복본은 끝에 `=2`, `=3`), 소장기관, 자료실, 상태(`대출가능` / `대출중` / `대출중(예약 N 명)`). `대출중` 항목에만 "대출예약" 링크가 있습니다. `대출가능` 항목은 "도서 예약불가"로 표시되고 "상호대차"·"무인대출예약" 링크가 붙습니다. 0건이면 "총 0권(개)", "검색된 자료가 없습니다."
+  - 상세 화면의 소장정보 표에서 "대출예약"은 `act=dataReserve&bookKey=…` 링크입니다. 로그인 후 이 링크를 누른 다음 화면(확인 대화상자, 수령 도서관 선택, 완료·이미 예약·한도 초과 문구)은 확인하지 못했습니다.
+- `result_drop_lines`(12개): 하안 검색 6건 18,870자 → 6,105자, 전체 도서관 검색 29,906자 → 9,932자. `max_result_chars: 12000` 안에 결과 10건이 들어갑니다.
+- 검색 경로(예약 없음, Hub `/v1/query`, `servers: ["library"]`, 이번 검증만 입력 도구를 뺀 설정 사본 사용): "하안도서관에서 『불편한 편의점』 검색만 해줘" → `finish_reason: stop`, 3단계(navigate → snapshot → 답), 14.9초. 같은 요청 안의 두 호출이 한 세션을 이어 썼고(per_request) 오류 로그는 없었습니다. 답에 하안 소장 6건과 각 대출 상태(대출중·예약 인원, 외국어판 대출가능·예약불가)가 정확히 들어갔고 로그인하지 않았습니다. Hub 로그와 응답 JSON에서 `GMLIB_PW`·`GMLIB_ID`·`HUB_API_KEYS` 값은 0회 나왔습니다.
+- 막힌 것: 탐색 중 로그인 1회가 "아이디 또는 비밀번호가 틀립니다(1회 실패)"로 실패했습니다. 로그인 폼은 값을 가공하지 않으므로 `.env`의 `GMLIB_ID`/`GMLIB_PW` 값을 사용자가 확인해야 합니다. 잠김을 피하려고 더 시도하지 않았습니다. 예약 관련 `result_hints`(이미 예약, 예약할 수 없, 예약불가, 초과)는 흔한 표현으로 넣었고, 로그인 확인 후 실제 문구로 고쳐야 합니다.
 
 ### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
 - 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)
