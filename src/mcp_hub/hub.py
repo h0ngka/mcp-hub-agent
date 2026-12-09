@@ -34,6 +34,7 @@ class Hub:
             sessions=self.sessions,
             steps_per_extra_server=settings.agent_steps_per_extra_server,
             timeout_per_extra_server_s=settings.agent_timeout_per_extra_server_s,
+            script_fix=settings.answer_script_fix,
         )
         self._reload_lock = asyncio.Lock()
 

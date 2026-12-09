@@ -81,7 +81,7 @@
 | `tool_call` | `{call_id, name, arguments, step}` | 도구 호출 시작. name은 `{server}__{tool}` 형식 |
 | `tool_result` | `{call_id, server, tool, status, latency_ms, preview}` | 도구 결과 |
 | `token` | `{text, step}` | 답변 텍스트 조각 |
-| `answer_reset` | `{step}` | 앞서 받은 token이 최종 답변이 아니었다는 표시. 화면의 답변을 지웁니다 |
+| `answer_reset` | `{step}` | 앞서 받은 token이 최종 답변이 아니었다는 표시. 화면의 답변을 지웁니다. 한국어 답변에 섞인 중국어 표현을 고친 경우에도 오며, 이때는 바로 뒤의 `token` 하나에 고친 답변 전체가 옵니다 |
 | `error` | `{server, message, fatal}` | 서버나 도구 단위 오류. `fatal=true`이면 곧 `done`이 옵니다 |
 | `done` | JSON 응답과 같은 객체 | 종료. **최종 답변의 기준은 `done.answer`입니다** |
 
