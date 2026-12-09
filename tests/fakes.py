@@ -11,12 +11,24 @@ from mcp_hub.llm.base import LLMResponse, TextDelta, ToolCall, Usage
 class FakeLLM:
     """미리 정한 응답을 차례로 돌려준다. chat(json_mode) 는 라우터용."""
 
-    def __init__(self, steps: list[LLMResponse], route_json: str = '{"servers": ["law"], "reason": "법령 질문"}'):
+    def __init__(
+        self,
+        steps: list[LLMResponse],
+        route_json: str = '{"servers": ["law"], "reason": "법령 질문"}',
+        fix_json: str | list[str] | None = None,
+    ):
         self.steps = list(steps)
         self.route_json = route_json
+        # 답변 표기 교정(script_fix) 요청에 돌려줄 JSON. 목록이면 호출마다 차례로 쓴다
+        self.fix_json = list(fix_json) if isinstance(fix_json, list) else fix_json
         self.stream_calls: list[dict[str, Any]] = []
+        self.fix_calls: list[list[dict[str, Any]]] = []
 
     async def chat(self, messages, tools=None, json_mode=False) -> LLMResponse:
+        if "replacements" in messages[0]["content"]:
+            self.fix_calls.append(list(messages))
+            reply = self.fix_json.pop(0) if isinstance(self.fix_json, list) else self.fix_json
+            return LLMResponse(content=reply or '{"replacements": {}}', usage=Usage(30, 10))
         return LLMResponse(content=self.route_json, usage=Usage(10, 5))
 
     async def stream(self, messages, tools=None):

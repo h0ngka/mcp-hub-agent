@@ -36,6 +36,7 @@ class Settings(BaseSettings):
 
     # Agent
     agent_max_steps: int = 6  # env: AGENT_MAX_STEPS
+    answer_script_fix: bool = True  # env: ANSWER_SCRIPT_FIX — 한국어 답변에 섞인 중국어 표현을 LLM 으로 한 번 더 고침
     agent_timeout_s: float = 180  # env: AGENT_TIMEOUT_S
     # 라우팅된 서버가 1개를 넘을 때 서버 1개당 더해 주는 단계 수·시간 (복합 질의용)
     agent_steps_per_extra_server: int = 1  # env: AGENT_STEPS_PER_EXTRA_SERVER

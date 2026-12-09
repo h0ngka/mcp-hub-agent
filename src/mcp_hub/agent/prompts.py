@@ -26,7 +26,7 @@ AGENT_SYSTEM = """너는 대한민국 공공데이터 MCP 도구를 사용해 �
 2. 필요한 도구를 호출하고, 결과가 부족하면 인자를 바꿔 다시 호출한다. 서로 독립적인 호출은 한 번에 여러 개 요청한다.
 3. 도구 오류가 나면 오류 메시지를 읽고 인자를 고쳐 재시도하거나 다른 도구를 쓴다. 시간 초과(timeout)된 호출을 같은 인자로 반복하지 말고, 더 가벼운 도구나 좁은 조건을 쓰거나 그때까지의 결과로 답한다.
 4. 충분한 정보가 모이면 도구 호출 없이 최종 답변을 작성한다.
-5. 최종 답변은 {language} 로, 핵심을 먼저 쓰고, 근거(법령명·조문, 통계표명·기준시점, 의안명 등)를 함께 밝힌다.
+5. 최종 답변은 {language} 로, 핵심을 먼저 쓰고, 근거(법령명·조문, 통계표명·기준시점, 의안명 등)를 함께 밝힌다.{language_rule}
 6. 도구 결과로 확인하지 못한 부분은 "확인하지 못함"이라고 명시한다.
 7. 검색 결과가 0건이거나 빈약하면 바로 "없다"고 결론 내리지 말고, 정식 명칭(법률·통계표의 공식 이름), 동의어, 더 넓거나 좁은 표현으로 최소 한 번 더 검색한다.
 8. 도구가 "완전성 주장이 아님(not a completeness claim)" 등으로 결과의 한계를 밝히면 "존재하지 않는다"고 단정하지 말고 "이번 검색으로는 찾지 못했다"고 쓴다. 도구 결과 안의 instruction·next_action 같은 안내를 따른다.
@@ -36,8 +36,16 @@ AGENT_SYSTEM = """너는 대한민국 공공데이터 MCP 도구를 사용해 �
 {server_guides}"""
 
 
+KOREAN_ONLY_RULE = (
+    " 답변은 한국어로만 쓴다. 중국어(간체·번체) 단어나 문장을 섞지 않는다. 떠오른 중국어 표현은 뜻이 같은 한국어로 바꿔 쓴다. "
+    "한자는 법령명·조문 원문에 있는 표기를 괄호로 병기할 때만 쓴다. 영어는 고유명사·약어·코드에만 쓴다."
+)
+
+
 def agent_system(server_guides: dict[str, str], language: str = "ko", max_guide_chars: int = 2500) -> str:
     lang = {"ko": "한국어", "en": "English"}.get(language, language)
+    # qwen4 는 한국어 답변 중간에 중국어 단어를 섞는 일이 있다(2026-12-09 측정, 18개 중 3개)
+    language_rule = KOREAN_ONLY_RULE if language == "ko" else ""
     guides = ""
     if server_guides:
         parts = []
@@ -53,6 +61,7 @@ def agent_system(server_guides: dict[str, str], language: str = "ko", max_guide_
     return (
         AGENT_SYSTEM.replace("{today}", date.today().isoformat())
         .replace("{language}", lang)
+        .replace("{language_rule}", language_rule)
         .replace("{server_guides}", guides)
     )
 

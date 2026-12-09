@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 import logging
 import time
@@ -16,6 +18,7 @@ from ..schemas import QueryRequest
 from .events import AgentEvent
 from .executor import ToolExecution, ToolExecutor
 from .prompts import FORCE_FINAL, agent_system, tool_message_content
+from .script_fix import fix_answer_script
 from .router import Router
 
 log = logging.getLogger(__name__)
@@ -129,8 +132,12 @@ class Orchestrator:
         final_grace_s: float = 90,
         steps_per_extra_server: int = 1,
         timeout_per_extra_server_s: float = 60,
+        script_fix: bool = True,
+        script_fix_timeout_s: float = 30,
     ):
         self.hub = hub
+        self.script_fix = script_fix
+        self.script_fix_timeout_s = script_fix_timeout_s
         self.steps_per_extra_server = steps_per_extra_server
         self.timeout_per_extra_server_s = timeout_per_extra_server_s
         self.llm = llm
@@ -352,6 +359,21 @@ class Orchestrator:
                 else:
                     answer = out.text or None
                     finish = "timeout"
+
+            # ── 5) 한국어 답변에 섞인 중국어 표현 교정 ──
+            if answer and self.script_fix and req.options.language == "ko":
+                try:
+                    fixed, fix_usage = await asyncio.wait_for(
+                        fix_answer_script(self.llm, answer), timeout=self.script_fix_timeout_s
+                    )
+                    usage.add(fix_usage)
+                    if fixed != answer:
+                        answer = fixed
+                        # 섞인 답을 이미 token 으로 보냈으므로 지우고 고친 답 전체를 다시 보낸다
+                        yield AgentEvent("answer_reset", {"step": steps + 1})
+                        yield AgentEvent("token", {"text": answer, "step": steps + 1})
+                except Exception as exc:  # noqa: BLE001 - 교정 실패는 원래 답으로 마무리
+                    log.warning("script fix failed (%s): %s", request_id, exc)
 
             if req.session_id and answer:
                 self.sessions.append(req.session_id, req.query, answer)
