@@ -60,6 +60,8 @@ class ServerConfig(BaseModel):
     result_drop_lines: list[str] = Field(default_factory=list)
     # 이름 → 값. LLM 은 {{이름}} 자리표시자만 쓰고 Hub 가 MCP 호출 직전에 값을 넣는다. 값은 결과·오류에서 ***로 가린다
     secrets: dict[str, str] = Field(default_factory=dict)
+    # 비어 있지 않으면 "제한 서버": 질의에 이 키워드 중 하나가 있을 때만 라우팅 후보가 된다(예: 예약)
+    route_requires_keywords: list[str] = Field(default_factory=list)
 
     @field_validator("result_drop_lines")
     @classmethod
