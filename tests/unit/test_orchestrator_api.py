@@ -494,3 +494,14 @@ async def test_repeat_guard_off_still_respects_tool_call_limits():
     events = await collect(hub, _library_req())
     assert len(lib.session_calls) == 2
     assert [t["error"] for t in events[-1].data["tool_calls"]] == [None, None, "call limit"]
+
+
+def test_tools_call_endpoint_refuses_non_passthrough_server():
+    from tests.unit.test_gateway import _add_library
+
+    hub = make_hub(FakeLLM([]))
+    lib = _add_library(hub)
+    with TestClient(create_app(hub.settings, hub=hub, warm_up=False)) as client:
+        r = client.post("/v1/tools/call", json={"server": "library", "tool": "browser_click", "arguments": {}}, headers=AUTH)
+    assert r.status_code == 403 and "ask_public_data" in r.json()["detail"]
+    assert lib.calls == []

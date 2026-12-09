@@ -72,6 +72,8 @@ class Hub:
                     if not cfg.url:
                         raise MissingCredentials("server url is empty")
                     build_headers(cfg.auth)
+                    if cfg.requires_api_key and not self.settings.api_key_map():
+                        raise MissingCredentials("HUB_API_KEYS 가 설정돼야 사용할 수 있는 서버")
                 except MissingCredentials as exc:
                     client.health.status = "missing_credentials"
                     client.health.last_error = str(exc)

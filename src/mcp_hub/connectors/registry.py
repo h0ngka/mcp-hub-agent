@@ -62,6 +62,10 @@ class ServerConfig(BaseModel):
     secrets: dict[str, str] = Field(default_factory=dict)
     # 비어 있지 않으면 "제한 서버": 질의에 이 키워드 중 하나가 있을 때만 라우팅 후보가 된다(예: 예약)
     route_requires_keywords: list[str] = Field(default_factory=list)
+    # False 면 MCP 게이트웨이(/mcp)·POST /v1/tools/call 로 원본 도구를 직접 중계하지 않는다(ask_public_data 로만 사용)
+    gateway_passthrough: bool = True
+    # True 면 HUB_API_KEYS 가 비어 있을 때 서버를 비활성(missing_credentials)으로 둔다(인증 없는 공개 Hub 에서 쓰기 작업 방지)
+    requires_api_key: bool = False
 
     @field_validator("result_drop_lines")
     @classmethod

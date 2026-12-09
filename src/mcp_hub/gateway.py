@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)
 
 ASK_TOOL = "ask_public_data"
 ASK_DESCRIPTION = (
-    "대한민국 공공데이터(법령·판례, 국가통계 KOSIS, 국회 의안·회의록)에 대한 자연어 질문에 답한다. "
-    "Hub 의 Agent 가 알맞은 데이터 서버를 고르고 도구를 호출해 근거와 함께 답변을 만든다. "
+    "대한민국 공공데이터 조회(법령·판례, 국가통계 KOSIS, 국회 의안·회의록)와 "
+    "도서관 책 예약(실제 예약이 실행됨)에 대한 자연어 요청을 처리한다. "
+    "Hub 의 Agent 가 알맞은 서버를 고르고 도구를 호출해 근거와 함께 답변을 만든다. "
     "여러 단계 조사가 필요하면 수십 초~수 분 걸릴 수 있다. 원본 도구를 직접 쓰려면 {server}__{tool} 도구를 사용하라."
 )
 ASK_SCHEMA: dict[str, Any] = {
@@ -41,7 +42,7 @@ ASK_SCHEMA: dict[str, Any] = {
         "servers": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "사용할 서버 id (예: law, kosis, bill). 생략하면 자동 선택",
+            "description": "사용할 서버 id (예: law, kosis, bill, library). 생략하면 자동 선택",
         },
         "mode": {
             "type": "string",
@@ -55,7 +56,7 @@ ASK_SCHEMA: dict[str, Any] = {
 GATEWAY_INSTRUCTIONS = (
     "MCP Hub Agent: 대한민국 공공데이터 MCP 서버(법령, KOSIS 통계, 열린국회)를 한곳에서 제공한다. "
     "간단히 질문하려면 ask_public_data 를, 직접 조사하려면 {server}__{tool} 원본 도구를 쓴다. "
-    "원본 도구 이름의 접두어가 서버 id 다."
+    "원본 도구 이름의 접두어가 서버 id 다. 도서관 예약 등 직접 중계하지 않는 서버는 ask_public_data 로만 쓴다."
 )
 
 
@@ -83,7 +84,7 @@ def build_mcp_server(get_hub: Callable[[], Any], expose_ask: bool = True, expose
         if expose_ask:
             tools.append(types.Tool(name=ASK_TOOL, description=ASK_DESCRIPTION, inputSchema=ASK_SCHEMA))
         if expose_tools:
-            names = {s.id: s.name for s in hub.available_servers()}
+            names = {s.id: s.name for s in hub.available_servers() if s.gateway_passthrough}
             entries, _errors = await hub.get_tools(list(names))
             for e in entries:
                 tools.append(
@@ -146,6 +147,8 @@ def build_mcp_server(get_hub: Callable[[], Any], expose_ask: bool = True, expose
         client = hub.clients.get(server_id)
         if client is None:
             return error(f"알 수 없는 서버: {server_id}")
+        if not client.config.gateway_passthrough:
+            return error(f"서버 {server_id} 의 도구는 직접 호출할 수 없습니다. ask_public_data 로 요청하세요")
         if not client.available:
             return error(f"서버 {server_id} 를 현재 사용할 수 없습니다 ({client.health.status})")
         try:

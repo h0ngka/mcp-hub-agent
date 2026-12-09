@@ -183,8 +183,8 @@ Hub 자체가 MCP 서버(Streamable HTTP, stateless)로도 동작합니다. MCP�
 
 | 도구 | 설명 | 끄는 설정 |
 |---|---|---|
-| `ask_public_data(query, servers?, mode?)` | Hub의 Qwen Agent가 서버 선택, 도구 호출, 답변 작성까지 처리합니다(`/v1/query`와 같음). 결과 텍스트는 답변 뒤에 근거 도구 호출 목록이 붙고, `structuredContent`에는 `/v1/query`의 JSON 응답 전체가 들어갑니다. 클라이언트가 `progressToken`을 보내면 진행 알림(`route`, `tool_call`, `tool_result`)을 보냅니다 | `GATEWAY_EXPOSE_ASK=false` |
-| `{server}__{tool}` (현재 33개) | 등록된 MCP 서버의 원본 도구를 그대로 중계합니다. 외부 Agent가 직접 고릅니다 | `GATEWAY_EXPOSE_TOOLS=false` |
+| `ask_public_data(query, servers?, mode?)` | 공공데이터 조회와 도서관 책 예약(실제 예약이 실행됨) 요청을 Hub의 Qwen Agent가 서버 선택, 도구 호출, 답변 작성까지 처리합니다(`/v1/query`와 같음). 결과 텍스트는 답변 뒤에 근거 도구 호출 목록이 붙고, `structuredContent`에는 `/v1/query`의 JSON 응답 전체가 들어갑니다. 클라이언트가 `progressToken`을 보내면 진행 알림(`route`, `tool_call`, `tool_result`)을 보냅니다 | `GATEWAY_EXPOSE_ASK=false` |
+| `{server}__{tool}` (현재 33개) | 등록된 MCP 서버의 원본 도구를 그대로 중계합니다. 외부 Agent가 직접 고릅니다. `gateway_passthrough: false` 서버(예약용 `library`)는 목록에 없고 호출하면 오류이며 `ask_public_data`로만 씁니다. `POST /v1/tools/call`도 이 서버는 403입니다 | `GATEWAY_EXPOSE_TOOLS=false` |
 
 게이트웨이 전체를 끄려면 `GATEWAY_ENABLED=false`로 설정합니다.
 

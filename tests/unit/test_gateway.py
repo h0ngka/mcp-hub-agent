@@ -97,3 +97,38 @@ async def test_ask_sends_progress_notifications():
     assert not r.isError
     assert progress[0].startswith("route:")
     assert any(m.startswith("tool_call: law__search_law") for m in progress)
+
+
+def _add_library(hub):
+    from mcp_hub.connectors.client import ServerHealth
+    from mcp_hub.connectors.registry import ServerConfig
+    from mcp_hub.connectors.resilience import CircuitBreaker
+    from mcp_hub.agent.executor import ToolExecutor
+    from tests.fakes import FakeMCPClient
+
+    c = FakeMCPClient("library", {"browser_click": "클릭함"})
+    c.config = ServerConfig(id="library", name="library", url="https://x", gateway_passthrough=False)
+    c.health = ServerHealth(status="healthy")
+    c.breaker = CircuitBreaker()
+    hub.clients["library"] = c
+    hub.catalog.set_sources(hub.clients)
+    hub._executor = ToolExecutor(hub.clients)
+    return c
+
+
+async def test_gateway_hides_and_refuses_non_passthrough_tools():
+    app, hub = build()
+    lib = _add_library(hub)
+    async with mcp_session(app) as s:
+        names = [t.name for t in (await s.list_tools()).tools]
+        r = await s.call_tool("library__browser_click", {})
+    assert not any(n.startswith("library__") for n in names)
+    assert "law__search_law" in names
+    assert r.isError and "ask_public_data" in r.content[0].text
+    assert lib.calls == []
+
+
+async def test_ask_description_mentions_reservation():
+    from mcp_hub.gateway import ASK_DESCRIPTION
+
+    assert "공공데이터 조회" in ASK_DESCRIPTION and "도서관 책 예약(실제 예약이 실행됨)" in ASK_DESCRIPTION

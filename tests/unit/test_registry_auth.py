@@ -89,3 +89,30 @@ def test_auth_switch_keeps_keys_but_disables_auth():
     off = Settings(_env_file=None, hub_api_keys="claude:k1", hub_auth_enabled=False)
     assert on.api_key_map() == {"k1": "claude"}
     assert off.api_key_map() == {}
+
+
+def _library_hub(**settings_kw):
+    from mcp_hub.hub import Hub
+    from mcp_hub.settings import Settings
+
+    hub = Hub(Settings(_env_file=None, **settings_kw), llm=None)
+    hub._apply(parse_servers({"servers": [{"id": "library", "name": "library", "url": "https://x", "requires_api_key": True}]}, {}))
+    return hub
+
+
+def test_requires_api_key_server_disabled_without_keys():
+    hub = _library_hub(hub_api_keys="")
+    c = hub.clients["library"]
+    assert c.available is False
+    assert c.health.status == "missing_credentials"
+    assert c.health.last_error == "HUB_API_KEYS 가 설정돼야 사용할 수 있는 서버"
+
+
+def test_requires_api_key_server_enabled_with_keys():
+    hub = _library_hub(hub_api_keys="claude:secret")
+    assert hub.clients["library"].available is True
+
+
+def test_new_server_flags_default_to_existing_behavior():
+    cfg = parse_servers({"servers": [{"id": "a", "name": "a", "url": "https://x"}]}, {})[0]
+    assert cfg.gateway_passthrough is True and cfg.requires_api_key is False

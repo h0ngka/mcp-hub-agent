@@ -44,6 +44,8 @@ async def call_tool(body: DirectToolCall, hub: Hub = Depends(get_hub)):
     client = hub.clients.get(body.server)
     if client is None:
         raise HTTPException(404, f"unknown server: {body.server}")
+    if not client.config.gateway_passthrough:
+        raise HTTPException(403, f"server {body.server} 는 직접 호출할 수 없습니다. /v1/query (ask_public_data) 로 요청하세요")
     if not client.available:
         raise HTTPException(503, f"server unavailable: {body.server} ({client.health.status}: {client.health.last_error})")
     started = time.monotonic()
