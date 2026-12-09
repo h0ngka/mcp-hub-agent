@@ -122,7 +122,7 @@ QueryRequest → Orchestrator.run()
 | P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
 | P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
-| 도서관 예약(library) | 🔶 Hub 기능(Task 1~6) ✅, Playwright MCP 0.0.86 등록·검색·조회 경로 ✅ / ⬜ 로그인·예약 경로(로그인 2회째 실패, 검증 기록 11차·11-2차 참고) |
+| 도서관 예약(library) | 🔶 Hub 기능(Task 1~6) ✅, Playwright MCP 0.0.86 등록·검색·조회 경로 ✅, 로그인·예약 확인 대화상자·예약내역 화면 실측 ✅ / ⬜ 최종 수락 뒤 화면과 Hub 경유 예약 end-to-end(검증 기록 11차·11-2차·11-3차 참고) |
 
 ### 검증 기록 11차 (2026-12-09, library 서버: Playwright MCP 등록과 하안도서관 사이트 탐색)
 - Playwright MCP `@playwright/mcp@0.0.86` 도구 25개 중 9개만 노출: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_wait_for`, `browser_press_key`, `browser_handle_dialog`. 로그인 실패 등은 alert 대화상자로 떠서, 대화상자가 떠 있는 동안 다른 도구가 모두 실패하므로(`does not handle the modal state`) `browser_handle_dialog`를 추가했습니다.
@@ -151,6 +151,21 @@ QueryRequest → Orchestrator.run()
   - "하안도서관에 『불편한 편의점』 있어?" → `finish_reason: stop`, 3단계(navigate → snapshot → 답), 17.9초. 2021년판 복본 3권 모두 대출중(1권 예약 1명), "불편한 편의점. 2"(2022) 대출중으로 답했고 로그인하지 않았습니다. 답에 베트남어 몇 단어("tất cả đều")가 섞였습니다.
   - "하안도서관에 『작별하지 않는다』 예약 가능해?"(하안 5권: 대출중 2, 대출가능 3) → `finish_reason: stop`, 3단계, 8.5초. "지금 바로 대출 가능, 예약할 필요 없음"으로 답했고 로그인·예약하지 않았습니다.
   - Hub 로그·응답 JSON·탐색 기록에서 `GMLIB_ID`·`GMLIB_PW`·`HUB_API_KEYS`·`LAW_OC`·`BILL_MCP_URL` 값은 0회 나왔습니다(스크립트 비교).
+
+### 검증 기록 11-3차 (2026-12-09, library: 로그인 성공 후 예약 화면 탐색)
+사용자가 일반 브라우저에서 로그인에 성공해 실패 횟수를 초기화하고 `.env`의 `GMLIB_PW`를 고친 뒤, 직접 MCP 세션 스크립트로 탐색했습니다(Hub 경유 아님). 로그인은 1회만 시도했고 성공했습니다. **최종 수락(실제 예약 신청)은 하지 않았습니다.**
+- 로그인 성공 화면: 실패 대화상자 없이 로그인 페이지를 벗어납니다. 로그인 POST 뒤 사이트가 `http://gmlib.gm.go.kr/`로 리다이렉트하는데, Playwright MCP의 `--allowed-origins "https://gmlib.gm.go.kr"`가 http 요청을 막아 클릭 결과의 Page URL이 `chrome-error://chromewebdata/`(제목 `gmlib.gm.go.kr`, 스냅샷 "gmlib.gm.go.kr이(가) 차단됨 / ERR_BLOCKED_BY_CLIENT")가 됩니다. 로그인 쿠키는 이미 설정돼 있어 https 페이지는 로그인 상태로 열립니다. http 출처는 세션 쿠키가 평문으로 나가므로 허용하지 않고, 이 화면을 성공 신호로 안내합니다. https 첫 화면 머리에는 "로그인" 대신 "로그아웃" 링크가 보입니다(이름·"님" 표시는 첫 화면에 없음).
+- 검색 결과의 "대출예약" 링크(로그인 후): `href="./index.php?mod=wdDataSearch&act=dataReserve&bookKey=…"`, `onclick="return confirm('대출예약을 하시겠습니까?');"`. 사이트 JS(`wdDataSearch.js`)에는 예약 관련 코드가 없습니다. 즉 확인 대화상자가 유일한 관문이고, 수락하면 GET 한 번으로 바로 신청되는 구조입니다. 수령 도서관을 고르는 화면은 수락 전에는 없습니다. 탐색 때는 `act=dataReserve` 요청을 브라우저에서 차단(page.route abort, 차단 동작을 먼저 확인)해 둔 상태에서 링크를 누르고, 확인 대화상자("대출예약을 하시겠습니까?", 클릭 결과의 "Modal state")를 **취소**로 닫았습니다. 네트워크 기록에 `dataReserve` 요청은 없었습니다.
+- **상세 페이지의 "대출예약" 버튼에는 확인 창이 없습니다**(`<a href="…act=dataReserve…" class="btn">`). 누르면 바로 신청되므로 안내에서 상세 페이지를 열지 않게 했습니다.
+- 수령 도서관: 사이트 안내(이용자서비스 > 관외대출도서예약)에 "수령안내문자 받은 후 3일 이내 신청 도서관 자료실에서 수령", "예약권수 : 1인 3권 이내", "권당 예약 인원은 최대 3명(3인 초과 시 예약 불가)"이 있습니다. 예약도서 상호대차 전환 안내에도 "해당 도서가 소장 도서관에 도착하면"이 있어 수령처는 소장 도서관(하안)으로 봅니다.
+- 내 예약 목록: `https://gmlib.gm.go.kr/dls_le/index.php?mod=wdDataSearch&act=dataLoanList&loanType=loanReservationData`(내서재 iframe의 "예약내역" 탭, 직접 열면 스냅샷 3.7천 자 → drop 후 2.7천 자). 머리에 회원 이름("○○님")·회원번호·"대출가능여부"·"예약권수 : N 건"이 나오고, 표 열은 번호, 등록번호, 자료명, 신청일자 / 반납예정일, 예약만기일, 소장기관, 상호대차 전환신청, 취소입니다. 비어 있으면 "예약중인 도서가 없습니다."(이번에 실제로 비어 있었음). 예약이 있을 때의 한 줄 형식은 열 이름까지만 확인했습니다.
+- `servers.yaml` library 반영:
+  - 실측으로 바꾼 것: 로그인 성공 판정(차단 화면 = 성공, 예약내역의 "예약권수" 표시로 확인), 예약 절차(로그인 → 예약내역 확인 → 하안 검색 재열기 → 목록의 대출예약 → 확인 수락 → 예약내역에서 완료 확인), 확인 문구 "대출예약을 하시겠습니까?"(이전 추정 "예약하시겠습니까"는 실제 문구와 맞지 않았음), 수령 도서관 선택 없음, 1인 3권·권당 3명 규정, 빈 예약내역 문구.
+  - 새 `result_hints`: 클릭 결과 `chrome-error://chromewebdata`·스냅샷 `ERR_BLOCKED_BY_CLIENT`(로그인 성공 → 예약내역으로), `예약중인 도서가 없습니다`, `예약권수 : 3 건`(한도), `(예약 3 명)`(권당 인원 한도).
+  - 새 `result_drop_lines` 2개: 예약내역·내서재 머리의 회원 이름 줄(`strong …: ○○님`)과 회원번호 줄. 모델 입력과 응답에 개인정보가 넘어가지 않게 합니다. 예약권수·표·도서 행·대출예약 링크는 남깁니다(단위 테스트).
+  - 여전히 추정: 수락 뒤 뜨는 완료·이미 예약·예약 불가·한도 초과 문구, 로그인 제한 문구("제한되었"). 완료 판정은 "예약내역 자료명에 그 책이 보이면 완료"로 둡니다.
+- 보지 못한 것: 최종 수락 뒤 화면(alert 문구와 이동 위치), 예약이 있는 예약내역의 실제 한 줄, "대출중(예약 3 명)" 항목에 대출예약 링크가 보이는지, Hub(Qwen) 경유 예약 흐름 전체. `browser_navigate` 한도 6은 새 절차(검색·로그인·예약내역·검색 재열기·예약내역) 5회에 맞습니다.
+- 탐색 기록(scratchpad)·스테이징한 diff·이 문서에서 `.env` 비밀값은 0회 나왔고(스크립트 비교), 회원 이름·회원번호는 기록에서 `***`로 바꿨습니다.
 
 ### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
 - 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)

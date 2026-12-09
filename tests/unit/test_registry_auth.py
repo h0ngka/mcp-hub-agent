@@ -57,11 +57,49 @@ def test_shipped_library_server_config():
     assert "fake-pw" not in lib.agent_hint
     assert lib.hints_for("browser_click", "alert: 아이디 또는 비밀번호가 틀립니다.")
     assert lib.hints_for("browser_wait_for", "alert: 아이디 또는 비밀번호가 틀립니다.")
-    # 확인 문구는 완료가 아니라는 안내
-    assert any("완료" in h for h in lib.hints_for("browser_click", "confirm: 예약하시겠습니까?"))
+    # 확인 문구(2026-12-09 실측)는 완료가 아니라는 안내
+    confirm = '### Modal state\n- ["confirm" dialog with message "대출예약을 하시겠습니까?"]: can be handled by browser_handle_dialog'
+    assert any("완료" in h for h in lib.hints_for("browser_click", confirm))
     # 매 실패 문구에 붙는 "로그인이 제한이 됩니다"는 제한 안내로 오인하지 않는다
     fail = "아이디 또는 비밀번호가 틀립니다.\n1회 실패하였습니다.\n3회이상 실패 시 일시적으로 로그인이 제한이 됩니다."
     assert not any("제한된 상태" in h for h in lib.hints_for("browser_click", fail))
+
+
+def test_library_post_login_hints_and_drop_lines():
+    import re
+
+    from mcp_hub.agent.executor import drop_lines
+
+    lib = {s.id: s for s in load_servers("config/servers.yaml", env={})}["library"]
+    # 로그인 성공 뒤 http 리다이렉트가 막힌 화면은 성공 신호로 안내하고 예약내역으로 보낸다
+    ok = lib.hints_for("browser_click", "### Page\n- Page URL: chrome-error://chromewebdata/\n- Page Title: gmlib.gm.go.kr")
+    assert ok and "loanReservationData" in ok[0]
+    assert lib.hints_for("browser_snapshot", "- generic [ref=f2e10]: ERR_BLOCKED_BY_CLIENT")
+    assert "loanReservationData" in lib.agent_hint
+    # 예약내역 빈 상태·한도, 권당 예약 인원 한도
+    assert lib.hints_for("browser_snapshot", "- generic [ref=f12e60]: 예약중인 도서가 없습니다.")
+    assert lib.hints_for("browser_snapshot", '- listitem [ref=f12e24]: "예약권수 : 3 건"')
+    assert not lib.hints_for("browser_snapshot", '- listitem [ref=f12e24]: "예약권수 : 0 건"')
+    assert lib.hints_for("browser_snapshot", "- strong [ref=f4e114]: 대출중(예약 3 명)")
+    assert not any("3명" in h for h in lib.hints_for("browser_snapshot", "- strong [ref=f4e114]: 대출중(예약 1 명)"))
+    # 내서재·예약내역 머리의 회원 이름·회원번호 줄은 지우고, 예약권수·예약 표·검색 결과 상태 줄은 남긴다
+    pats = [re.compile(p) for p in lib.result_drop_lines]
+    snap = "\n".join([
+        "    - paragraph [ref=f12e18]:",
+        "      - strong [ref=f12e19]: 홍길동님",
+        '      - text: ", 광명시도서관에 오신것을 환영합니다."',
+        '      - listitem [ref=f12e21]: "회원번호 : 12345678"',
+        '      - listitem [ref=f12e24]: "예약권수 : 0 건"',
+        "      - strong [ref=f12e27]: 예약내역",
+        '      - columnheader "자료명" [ref=f12e54]',
+        "      - generic [ref=f12e60]: 예약중인 도서가 없습니다.",
+        "                  - strong [ref=f4e114]: 대출중(예약 1 명)",
+        '                  - link "대출예약" [ref=f4e116] [cursor=pointer]:',
+    ])
+    out = drop_lines(snap, pats)
+    assert "홍길동" not in out and "12345678" not in out
+    for keep in ("예약권수 : 0 건", "예약내역", '"자료명"', "예약중인 도서가 없습니다", "대출중(예약 1 명)", '"대출예약"'):
+        assert keep in out
 
 
 def test_library_requires_api_key_defaults_true():
