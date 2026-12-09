@@ -232,7 +232,7 @@ gh pr create --fill                   # GitHub 웹에서 PR을 만들어도 됩�
 git switch main && git pull && git branch -d feat/<작업이름>
 ```
 
-훅을 켜면 `main`에서 커밋하거나 원격 `main`으로 push할 때 안내 메시지와 함께 막힙니다. 저장소가 비공개라 GitHub의 브랜치 보호 규칙(유료 플랜 기능)은 쓰지 않고, 이 훅과 약속으로 지킵니다.
+훅을 켜면 `main`에서 커밋하거나 원격 `main`으로 push할 때 안내 메시지와 함께 막힙니다. GitHub에도 `main` 브랜치 보호 규칙이 걸려 있어(PR 필수, 강제 push·삭제 금지, 관리자 포함), 훅을 켜지 않아도 원격 `main`으로 직접 push하면 GitHub가 거부합니다.
 
 ## 8. 더 읽을 문서
 

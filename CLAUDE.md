@@ -45,7 +45,7 @@ src/mcp_hub/
 - `main`에 직접 커밋하거나 push하지 않습니다. 작업마다 `main`에서 브랜치를 만들고(`feat/…`, `fix/…`, `docs/…`, `chore/…`), push한 뒤 `gh pr create`로 PR을 만들어 머지합니다.
 - `.githooks/`의 pre-commit·pre-push 훅이 `main` 커밋과 원격 `main` push를 막습니다. 클론마다 한 번 `git config core.hooksPath .githooks`를 실행해야 켜집니다.
 - 훅을 `--no-verify`로 우회하지 않습니다. PR 머지는 사용자가 확인한 뒤에만 합니다.
-- 저장소가 비공개이고 GitHub Free 플랜이라 GitHub 쪽 브랜치 보호 규칙은 쓸 수 없습니다(Pro 필요). 그래서 로컬 훅으로만 막습니다.
+- GitHub `main` 브랜치 보호 규칙도 켜져 있습니다: PR 필수(승인 0명), 관리자 포함 적용, 강제 push·삭제 금지. 로컬 훅은 push 전에 미리 알려 주는 역할입니다.
 
 ## 비밀값
 - `.env`(LAW_OC, BILL_MCP_TOKEN, BILL_MCP_URL, HUB_API_KEYS)는 커밋하지 않습니다(`.gitignore` 처리됨).
