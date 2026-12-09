@@ -22,6 +22,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
+from ..agent.secrets import redact_secrets
 from .auth_providers import MissingCredentials, build_headers
 from .registry import ServerConfig, mask_url
 from .resilience import CircuitBreaker
@@ -156,6 +157,7 @@ class MCPServerClient:
         msg = describe_exception(exc)
         if self.config.url:  # httpx 오류 메시지에 들어간 URL(토큰 포함 가능)을 가린다
             msg = msg.replace(self.config.url, mask_url(self.config.url))
+        msg = redact_secrets(msg, self.config.secrets)  # 서버·전송 오류가 인자(비밀번호)를 되풀이해도 로그·health 에 남기지 않는다
         if isinstance(exc, MissingCredentials):
             self.health.status = "missing_credentials"
         else:
