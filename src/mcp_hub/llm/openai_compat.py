@@ -1,10 +1,14 @@
-"""OpenAI 호환 엔드포인트(Ollama / vLLM / LM Studio)로 로컬 Qwen 을 호출한다."""
+"""OpenAI 호환 엔드포인트(OpenRouter / Ollama / vLLM / LM Studio)로 LLM(Solar·Qwen 등)을 호출한다."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
-from typing import Any, AsyncIterator
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable
 
 from openai import AsyncOpenAI
 
@@ -12,6 +16,89 @@ from .base import LLMResponse, StreamItem, TextDelta, ToolCall, Usage
 from .textproc import TagStripper, new_call_id, parse_arguments, parse_text_tool_calls, strip_hidden
 
 log = logging.getLogger(__name__)
+
+REQUEST_LOG_MODES = ("off", "summary", "full")
+DEFAULT_REQUEST_LOG_PATH = "logs/llm_requests.jsonl"
+PREVIEW_CHARS = 200
+
+
+def _preview(text: Any, limit: int = PREVIEW_CHARS) -> str:
+    s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+    s = " ".join(s.split())
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+class RequestLogger:
+    """LLM 에 보낸 요청과 받은 응답을 남긴다(LLM_REQUEST_LOG).
+
+    summary: 서버 로그에 호출마다 요청·응답 한 줄씩. full: 그에 더해 메시지 전체를 JSONL 파일에 한 줄씩.
+    redact 는 파일에 쓰는 줄에도 적용한다(서버 로그는 main.RedactSecrets 필터가 가린다).
+    """
+
+    def __init__(self, mode: str = "off", path: str | Path = DEFAULT_REQUEST_LOG_PATH, redact: Callable[[str], str] | None = None):
+        mode = (mode or "off").strip().lower()
+        if mode not in REQUEST_LOG_MODES:
+            raise ValueError(f"LLM_REQUEST_LOG must be one of {REQUEST_LOG_MODES}: {mode!r}")
+        self.mode = mode
+        self.path = Path(path)
+        self.redact = redact or (lambda s: s)
+        self._seq = itertools.count(1)
+
+    @property
+    def enabled(self) -> bool:
+        return self.mode != "off"
+
+    def request(self, kw: dict[str, Any]) -> int:
+        n = next(self._seq)
+        if self.enabled:
+            msgs = kw.get("messages") or []
+            last = msgs[-1] if msgs else {}
+            log.info(
+                "LLM 요청 #%d model=%s messages=%d tools=%d stream=%s last[%s]=%s",
+                n, kw.get("model"), len(msgs), len(kw.get("tools") or []), bool(kw.get("stream")),
+                last.get("role", "-"), _preview(last.get("content") or last.get("tool_calls") or ""),
+            )
+        return n
+
+    def response(self, n: int, kw: dict[str, Any], started: float, resp: LLMResponse | None = None, error: BaseException | None = None) -> None:
+        if not self.enabled:
+            return
+        elapsed = round(time.monotonic() - started, 2)
+        if error is not None:
+            log.info("LLM 응답 #%d 실패 %.1fs %s: %s", n, elapsed, type(error).__name__, _preview(str(error)))
+        else:
+            assert resp is not None
+            log.info(
+                "LLM 응답 #%d %.1fs tokens=%d/%d tool_calls=%s content=%s",
+                n, elapsed, resp.usage.prompt_tokens, resp.usage.completion_tokens,
+                [c.name for c in resp.tool_calls], _preview(resp.content),
+            )
+        if self.mode != "full":
+            return
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "n": n,
+            "model": kw.get("model"),
+            "params": {k: v for k, v in kw.items() if k not in ("messages", "tools", "model")},
+            "messages": kw.get("messages"),
+            "tools": [t.get("function", {}).get("name") for t in kw.get("tools") or []],
+            "elapsed_s": elapsed,
+        }
+        if error is not None:
+            record["error"] = f"{type(error).__name__}: {error}"
+        else:
+            assert resp is not None
+            record["response"] = {
+                "content": resp.content,
+                "tool_calls": [{"name": c.name, "arguments": c.arguments} for c in resp.tool_calls],
+            }
+            record["usage"] = {"prompt_tokens": resp.usage.prompt_tokens, "completion_tokens": resp.usage.completion_tokens}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(self.redact(json.dumps(record, ensure_ascii=False, default=str)) + "\n")
+        except OSError as exc:  # 기록 실패가 질의를 막지 않게 한다
+            log.warning("LLM 요청 기록 실패: %s", exc)
 
 
 class OpenAICompatLLM:
@@ -25,7 +112,9 @@ class OpenAICompatLLM:
         max_tokens: int | None = 4096,
         reasoning_effort: str | None = None,
         extra_body: dict[str, Any] | None = None,
+        request_logger: RequestLogger | None = None,
     ):
+        self.request_logger = request_logger or RequestLogger()
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -72,7 +161,18 @@ class OpenAICompatLLM:
         return LLMResponse(content=content.strip(), tool_calls=[c for c in calls if c.name], usage=usage)
 
     async def chat(self, messages, tools=None, json_mode=False) -> LLMResponse:
-        resp = await self.client.chat.completions.create(**self._kwargs(messages, tools, json_mode))
+        kw = self._kwargs(messages, tools, json_mode)
+        n, started = self.request_logger.request(kw), time.monotonic()
+        try:
+            result = await self._chat(kw)
+        except Exception as exc:
+            self.request_logger.response(n, kw, started, error=exc)
+            raise
+        self.request_logger.response(n, kw, started, result)
+        return result
+
+    async def _chat(self, kw: dict[str, Any]) -> LLMResponse:
+        resp = await self.client.chat.completions.create(**kw)
         msg = resp.choices[0].message
         raw_calls = [
             {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
@@ -85,11 +185,23 @@ class OpenAICompatLLM:
         return self._finalize(msg.content or "", raw_calls, usage)
 
     async def stream(self, messages, tools=None) -> AsyncIterator[StreamItem]:
+        kw = self._kwargs(messages, tools, stream=True)
+        n, started = self.request_logger.request(kw), time.monotonic()
+        try:
+            async for item in self._stream(kw):
+                if isinstance(item, LLMResponse):
+                    self.request_logger.response(n, kw, started, item)
+                yield item
+        except Exception as exc:
+            self.request_logger.response(n, kw, started, error=exc)
+            raise
+
+    async def _stream(self, kw: dict[str, Any]) -> AsyncIterator[StreamItem]:
         stripper = TagStripper()
         visible: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
         usage = Usage()
-        stream = await self.client.chat.completions.create(**self._kwargs(messages, tools, stream=True))
+        stream = await self.client.chat.completions.create(**kw)
         async for chunk in stream:
             if getattr(chunk, "usage", None):
                 usage = Usage(chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)

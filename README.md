@@ -1,12 +1,12 @@
 # MCP Hub Agent
 
-여러 원격 MCP 서버(법령, 국가통계, 열린국회)를 로컬 LLM(Qwen)으로 조합해 질문에 답하는 Python 서비스입니다. Claude, Gemini, 모두의 AI 같은 외부 Agent가 두 가지 방식으로 호출합니다.
+여러 원격 MCP 서버(법령, 국가통계, 열린국회)를 LLM(OpenRouter의 Solar mini 4.5, Qwen4나 로컬 Ollama로도 가능)으로 조합해 질문에 답하는 Python 서비스입니다. Claude, Gemini, 모두의 AI 같은 외부 Agent가 두 가지 방식으로 호출합니다.
 
 - **MCP 서버로 등록**: `http://<주소>:8000/mcp`
 - **REST API**: `POST /v1/query`, 응답은 JSON 또는 SSE 스트리밍
 
 ```
-외부 Agent ──(MCP /mcp 또는 REST /v1/query)──▶ MCP Hub Agent ──▶ 로컬 Qwen (Ollama)
+외부 Agent ──(MCP /mcp 또는 REST /v1/query)──▶ MCP Hub Agent ──▶ LLM (OpenRouter Solar mini 4.5)
                                                     │
                                                     ├──▶ law   (법령)
                                                     ├──▶ kosis (국가통계)
@@ -17,9 +17,20 @@
 
 ---
 
-## 1. 로컬 LLM 설치와 시작 (Ollama + Qwen)
+## 1. LLM 준비 (OpenRouter 또는 로컬 Ollama)
 
-Hub는 OpenAI 호환 API로 로컬 LLM을 부릅니다. 기본 설정은 Ollama와 `qwen4:35b-a3b` 모델입니다. 내려받는 용량은 약 35GB이고, 메모리에 올리면 약 23GiB를 씁니다.
+Hub는 OpenAI 호환 API로 LLM을 부릅니다. 기본은 OpenRouter의 `upstage/solar-mini-4-5`(Solar mini 4.5)이며, 설치할 것이 없습니다. `qwen/qwen4-35b-a3b`는 시험용으로 `.env.example`에 주석 줄로 있습니다. 쓸 때는 `LLM_MODEL` 한 줄만 바꿉니다. 두 모델 비교는 [DEVELOPMENT.md](docs/DEVELOPMENT.md) 검증 기록 13차를 보세요.
+
+1. https://openrouter.ai/keys 에서 키를 발급합니다. 키에 사용 한도를 걸어 두기를 권합니다.
+2. 다음 절에서 만드는 `.env`의 `LLM_API_KEY`에 키를 넣습니다. `LLM_BASE_URL`·`LLM_MODEL`은 `.env.example` 값 그대로 둡니다.
+
+- 유료 모델입니다. 질문 하나에 약 $0.001이 듭니다(2026-12-17 기준).
+- 질문 원문과 MCP 도구 결과가 OpenRouter로 갑니다. 민감한 내용은 질문에 넣지 않습니다([SECURITY.md](docs/SECURITY.md) 4절).
+- 키는 비밀값입니다. 커밋하거나 공유하지 않습니다.
+
+### 로컬 Ollama로 돌리기 (선택)
+
+질문을 밖으로 보내지 않으려면 로컬 Ollama를 씁니다. `.env`의 세 줄을 `.env.example` 주석대로 `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=qwen4:35b-a3b`, `LLM_API_KEY=ollama`로 바꿉니다. 모델은 내려받는 용량이 약 35GB이고, 메모리에 올리면 약 23GiB를 씁니다.
 
 ```bash
 # 1) Ollama 설치 (macOS). 또는 https://ollama.com 에서 앱을 내려받아 설치
@@ -40,7 +51,7 @@ curl -s http://localhost:11434/v1/models
 - `LLM_REASONING_EFFORT=none`(생각 모드 끔)은 그대로 두세요. 켜면 생성이 끝없이 길어져 Ollama가 멈춘 적이 있습니다.
 - Ollama가 응답하지 않으면 Ollama를 다시 시작합니다.
 
-### 상태 확인과 로그
+#### Ollama 상태 확인과 로그
 
 ```bash
 # 지금 메모리에 올라가 있는 모델 (이름, 크기, CPU/GPU, 언제 내려가는지)
@@ -72,13 +83,14 @@ cp .env.example .env         # 설정 파일 만들기
 
 | 변수 | 설명 |
 |---|---|
+| `LLM_API_KEY` | OpenRouter 키입니다([1절](#1-llm-준비-openrouter-또는-로컬-ollama)). 로컬 Ollama를 쓰면 `ollama` |
 | `HUB_API_KEYS` | 외부 Agent가 쓸 API Key. `이름:키,이름:키` 형식입니다. 혼자 테스트할 때는 견본 값(`claude:change-me-claude` 등)을 그대로 써도 됩니다. 다른 PC에 공개할 때는 반드시 무작위 키로 바꿉니다(`python3 -c "import secrets; print('hub_' + secrets.token_urlsafe(24))"`) |
 | `HUB_HOST` | `127.0.0.1`이면 이 PC에서만, `0.0.0.0`이면 내부망의 다른 PC에서도 접속할 수 있습니다 |
 | `HUB_AUTH_ENABLED` | `false`이면 키 없이 접속할 수 있습니다. 신뢰할 수 있는 내부망 테스트에서만 씁니다 |
 | `BILL_MCP_URL` | 열린국회(bill) 서버의 개인 링크입니다. 비워 두면 bill 서버만 꺼지고 나머지는 동작합니다. 발급 방법은 [5절](#5-연결된-mcp-서버) |
 | `LAW_OC` | 국가법령정보 OC 키입니다(선택). 비워 둬도 법령 서버는 동작합니다 |
 
-> `.env`에는 비밀값이 들어가므로 커밋하지 않습니다(`.gitignore` 처리됨). `BILL_MCP_URL`은 개인 토큰이 담긴 링크라 다른 사람과 공유하지 말고 각자 발급합니다.
+> `.env`에는 비밀값(`LLM_API_KEY` 등)이 들어가므로 커밋하지 않습니다(`.gitignore` 처리됨). `BILL_MCP_URL`은 개인 토큰이 담긴 링크라 다른 사람과 공유하지 말고 각자 발급합니다.
 
 서버를 실행하고 확인합니다.
 
@@ -102,7 +114,7 @@ Hub 자체가 MCP 서버(Streamable HTTP)로 동작합니다. MCP를 지원하�
 - 주소: `http://127.0.0.1:8000/mcp` (다른 PC에서는 `http://<Hub PC IP>:8000/mcp`)
 - 인증: `Authorization: Bearer <HUB_API_KEY>` 헤더. `HUB_AUTH_ENABLED=false`이면 헤더를 빼도 됩니다.
 - 노출되는 도구:
-  - `ask_public_data(query, servers?, mode?)`: Hub의 Qwen이 서버 선택, 도구 호출, 답변 작성까지 처리합니다. 보통은 이것만 쓰면 됩니다.
+  - `ask_public_data(query, servers?, mode?)`: Hub의 LLM이 서버 선택, 도구 호출, 답변 작성까지 처리합니다. 보통은 이것만 쓰면 됩니다.
   - `{server}__{tool}`: 연결된 MCP 서버의 원본 도구를 그대로 중계합니다(예: `law__search_law`). 외부 Agent가 직접 도구를 고르고 싶을 때 씁니다.
 
 **Claude Code**
@@ -188,7 +200,7 @@ curl -N http://127.0.0.1:8000/v1/query \
 |---|---|
 | `query` | 질문 (필수) |
 | `stream` | `false`(기본)이면 JSON, `true`이면 SSE |
-| `servers` | 쓸 서버를 지정합니다(예: `["law"]`). 생략하면 Qwen이 고릅니다 |
+| `servers` | 쓸 서버를 지정합니다(예: `["law"]`). 생략하면 LLM이 고릅니다 |
 | `mode` | `answer`(기본)이면 답변까지, `tools_only`이면 도구 결과만 돌려줍니다 |
 | `session_id` | 같은 값을 보내면 이전 문답을 이어서 처리합니다 |
 
@@ -217,7 +229,7 @@ SSE는 `start` → `route` → `tool_call`/`tool_result` → `token` … → `do
 | `bill` | 열린국회정보 (`korean-bill-debate-mcp.vercel.app`) | 의안(법률안) 발의·심사·처리 현황, 국회의원 정보, 본회의·위원회 회의록과 토론 | 개인 링크 `BILL_MCP_URL` 필요 |
 
 - **bill 개인 링크 발급**: https://korean-bill-debate-mcp.vercel.app 에서 열린국회 API 키를 입력하고 "호환용 링크 만들기"로 만든 URL을 `.env`의 `BILL_MCP_URL`에 넣습니다. Bearer 토큰 방식은 401로 거부되므로 이 링크로만 연결됩니다.
-- bill의 `explore_issue`, `start_research`는 1분 넘게 걸리는 조사 도구입니다. 그래서 질문에 "논의", "토론", "쟁점", "심사" 같은 단어가 있을 때만 Qwen에게 보여 줍니다.
+- bill의 `explore_issue`, `start_research`는 1분 넘게 걸리는 조사 도구입니다. 그래서 질문에 "논의", "토론", "쟁점", "심사" 같은 단어가 있을 때만 LLM에게 보여 줍니다.
 - 서버 3개를 모두 쓰는 복합 질문은 단계 한도나 시간 제한에 걸리기 쉽고, 실행할 때마다 결과가 조금씩 다를 수 있습니다.
 
 ## 6. 테스트용 질문

@@ -297,30 +297,15 @@ async def test_heavy_tools_only_exposed_for_matching_queries():
     assert "law__explore_issue" in names
 
 
-MIXED_ANSWER = "근로기준법 요약\n### 📌立法目的 (제1조)\n끝."
-FIX_JSON = json.dumps({"replacements": {"立法目的": "입법 목적"}}, ensure_ascii=False)
-
-
-async def test_mixed_chinese_answer_is_fixed_and_streamed_again():
-    llm = FakeLLM([text_step(MIXED_ANSWER)], fix_json=FIX_JSON)
+async def test_answer_is_not_post_processed():
+    # 한자 교정 단계(script_fix)는 제거했다: 답은 모델이 쓴 그대로 나가고 마무리 LLM 호출이 없다
+    answer = "근로기준법 요약\n### 📌立法目的 (제1조)\n끝."
+    llm = FakeLLM([text_step(answer)])
     hub = make_hub(llm)
     events = await collect(hub, QueryRequest(query="q", servers=["law"]))
-    done = events[-1].data
-    assert done["answer"] == "근로기준법 요약\n### 📌입법 목적 (제1조)\n끝."
-    # SSE: 섞인 답을 이미 token 으로 보냈으므로 answer_reset 뒤에 고친 답 전체를 다시 보낸다
-    kinds = [e.type for e in events]
-    i = kinds.index("answer_reset", kinds.index("token"))
-    assert events[i + 1].type == "token" and events[i + 1].data["text"] == done["answer"]
-    assert done["usage"]["prompt_tokens"] >= 30  # 교정 호출 사용량 포함
-
-
-async def test_script_fix_skipped_for_other_language_and_when_disabled():
-    for req_kw, settings_kw in (({"options": {"language": "en"}}, {}), ({}, {"answer_script_fix": False})):
-        llm = FakeLLM([text_step(MIXED_ANSWER)], fix_json=FIX_JSON)
-        hub = make_hub(llm, **settings_kw)
-        events = await collect(hub, QueryRequest(query="q", servers=["law"], **req_kw))
-        assert events[-1].data["answer"] == MIXED_ANSWER
-        assert llm.fix_calls == []
+    assert events[-1].data["answer"] == answer
+    assert "answer_reset" not in [e.type for e in events]
+    assert llm.chat_calls == 0  # 서버를 지정했으므로 라우팅 호출도 없음
 
 
 async def test_tool_call_limit_per_request():

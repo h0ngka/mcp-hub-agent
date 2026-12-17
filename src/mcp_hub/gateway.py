@@ -2,7 +2,7 @@
 
 외부 MCP 클라이언트(Claude Desktop/Code, Gemini CLI 등)가 Hub 를 커넥터로 바로 등록할 수 있다.
 노출하는 도구 (설정으로 각각 끌 수 있음):
-- ask_public_data: Hub 의 Qwen Agent 가 서버 선택·도구 호출·답변 작성까지 처리 (/v1/query 와 같음)
+- ask_public_data: Hub 의 LLM Agent 가 서버 선택·도구 호출·답변 작성까지 처리 (/v1/query 와 같음)
 - {server}__{tool}: 등록된 MCP 서버들의 원본 도구를 그대로 중계 (외부 Agent 가 직접 고름)
 """
 
