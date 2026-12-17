@@ -2,7 +2,7 @@
 
 - law / kosis: 원격 MCP 서버에 실제 접속
 - bill: BILL_MCP_TOKEN 이 있을 때만
-- agent: 로컬 Qwen(LLM_BASE_URL) 이 떠 있을 때만
+- agent: LLM_BASE_URL(OpenRouter 또는 로컬 Ollama) 에 닿을 때만
 """
 
 import os
@@ -51,16 +51,18 @@ async def test_bill_with_token():
 
 
 def _llm_up(settings: Settings) -> bool:
+    # OpenRouter 는 /models 가 수백 개 모델을 돌려줘 느리다. 인증 헤더는 Ollama 에서 무시된다
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
     try:
-        return httpx.get(settings.llm_base_url.rstrip("/") + "/models", timeout=3).status_code == 200
+        return httpx.get(settings.llm_base_url.rstrip("/") + "/models", headers=headers, timeout=20).status_code == 200
     except httpx.HTTPError:
         return False
 
 
-async def test_agent_end_to_end_with_local_qwen():
+async def test_agent_end_to_end_with_llm():
     settings = Settings()
     if not _llm_up(settings):
-        pytest.skip("local LLM not reachable")
+        pytest.skip("LLM (LLM_BASE_URL) not reachable")
     hub = Hub(settings, build_llm(settings))
     await hub.start()
     resp = await aggregate(hub.orchestrator.run(QueryRequest(query="근로기준법 제60조 연차 유급휴가 내용을 알려줘")))

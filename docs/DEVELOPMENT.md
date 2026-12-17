@@ -12,9 +12,23 @@ uv sync                                            # .venv 생성 + 의존성 �
 cp .env.example .env                               # 키·토큰 입력
 ```
 
-로컬 Qwen은 Ollama로 실행합니다. 기본 모델은 `qwen4:35b-a3b`입니다(2026-12-09 qwen3.6에서 전환, 검증 기록 8차). `qwen3.6:35b-a3b`도 설치되어 있어 `LLM_MODEL`로 되돌릴 수 있습니다.
+LLM은 OpenRouter의 `upstage/solar-mini-4-5`(Solar mini 4.5)를 씁니다. 2026-12-17에 로컬 Ollama에서 OpenRouter `qwen/qwen4-35b-a3b`로 옮겼고(검증 기록 12차), 같은 날 법령 질문 비교에서 더 빠르고 정확해 Solar로 바꿨습니다(검증 기록 13차). `.env`에 다음 줄을 둡니다.
 ```bash
-ollama serve                 # 이미 떠 있으면 생략
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MODEL=upstage/solar-mini-4-5
+# LLM_MODEL=qwen/qwen4-35b-a3b    # 시험용(Qwen4). 위 줄을 주석 처리하고 이 줄의 # 를 지운다
+LLM_API_KEY=<OpenRouter 키>      # https://openrouter.ai/keys
+```
+- 요금(100만 토큰당, 2026-12-17 모델 목록 기준): Solar mini 4.5 입력 $0.03·출력 $0.12, Qwen4 입력 $0.024·출력 $0.144. 질의 하나에 입력 3만~5만 토큰이라 어느 쪽이든 약 $0.001입니다. 키 사용량은 `GET https://openrouter.ai/api/v1/key`로 확인합니다(요금 없음).
+- 무료(`:free`) Qwen·Solar 모델은 2026-12-17 기준 OpenRouter에 없습니다.
+- Qwen4는 비교·시험용으로만 씁니다. Qwen4 답변의 중국어 섞임 후처리(9차)는 제거했으므로, Qwen4로 시험하면 답에 한자가 섞일 수 있습니다(시스템 프롬프트의 "한국어로만" 규칙은 남아 있습니다).
+- LLM에 실제로 보낸 내용은 `LLM_REQUEST_LOG`로 확인합니다. `summary`는 서버 로그에 호출마다 `LLM 요청 #n …`(모델, 메시지·도구 수, 마지막 메시지 앞 200자)과 `LLM 응답 #n …`(시간, 토큰, 호출한 도구, 답 앞부분) 두 줄을 남깁니다. `full`은 그에 더해 `logs/llm_requests.jsonl`(git 제외)에 메시지 전체·파라미터·응답·토큰을 한 줄씩 씁니다. 파일 기록에도 로그와 같은 비밀값 가리기와 `LLM_API_KEY` 가리기를 적용합니다. 한 질문은 라우팅·도구 단계·마무리·중국어 교정까지 LLM을 여러 번 부릅니다.
+  ```bash
+  tail -f logs/llm_requests.jsonl | jq '{n, model, last: .messages[-1].content[:300], tools: .response.tool_calls, usage}'
+  ```
+- 로컬 Ollama로 되돌리려면 세 줄을 `http://localhost:11434/v1`, `qwen4:35b-a3b`, `ollama`로 바꿉니다(`.env.example` 주석). `qwen3.6:35b-a3b`도 설치되어 있습니다(검증 기록 8차).
+```bash
+ollama serve                 # Ollama 를 쓸 때만. 이미 떠 있으면 생략
 ollama list                  # 모델 확인
 ```
 
@@ -30,7 +44,7 @@ uv run uvicorn mcp_hub.main:app --host 127.0.0.1 --port 8000
 ## 3. 테스트
 ```bash
 uv run pytest                    # 단위 테스트 (가짜 LLM/MCP, 네트워크 불필요)
-uv run pytest -m integration     # 실서버: law·kosis 원격 MCP + 로컬 Qwen E2E
+uv run pytest -m integration     # 실서버: law·kosis·bill 원격 MCP + LLM(LLM_BASE_URL) E2E. OpenRouter 면 요금 발생(1회 약 $0.001)
 ```
 
 ## 4. MCP 서버 추가 방법 (코드 수정 없음)
@@ -102,12 +116,46 @@ QueryRequest → Orchestrator.run()
 |---|---|
 | P0 기반 | ✅ |
 | P1 MCP Layer (registry, client, catalog, auth: none/header/bearer, 서킷브레이커) | ✅ law·kosis 실서버 확인 |
-| P2 LLM Adapter (OpenAI 호환, 스트리밍, tool-call 보정) | ✅ 로컬 qwen3.6:35b-a3b 확인 |
+| P2 LLM Adapter (OpenAI 호환, 스트리밍, tool-call 보정) | ✅ 로컬 qwen3.6:35b-a3b·qwen4 확인, OpenRouter `qwen/qwen4-35b-a3b`로 전환, 이어 `upstage/solar-mini-4-5`를 기본으로(설정만 변경, 13차) |
 | P3 Orchestrator | ✅ |
 | P4 Output (JSON/SSE, 연결 끊김 시 취소) | ✅ |
 | P5 보안·운영 (API Key, reload, 상태) | ✅ / ⬜ rate limit |
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
 | P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
+
+### 검증 기록 13차 (2026-12-17, 기본 LLM을 Solar mini 4.5로 전환)
+- `docs/QUESTIONS.md` 법령 질문 5개를 같은 Hub 코드에서 모델만 바꿔 3회씩 돌렸습니다(질문마다 두 모델을 번갈아 실행). 비교용으로 외부 Agent(Claude)가 `/v1/tools/call`로 law 도구를 직접 불러 1회 답했습니다.
+- 품질은 law 도구로 확인한 조문·판례 원문과 대조해 0~3점으로 매겼습니다(Claude 채점, 사람 검토 전).
+
+| | Qwen4 35B-A3B | Solar mini 4.5 | 외부 Agent 직접(1회) |
+|---|---|---|---|
+| 응답 시간 중앙값 | 10.6초 | 6.2초 | 18.3초(생각 시간 포함, 도구 실행은 1~3초) |
+| 품질 평균(0~3) | 2.07 | 2.73 | 2.8 |
+| 도구 없이 답함 | 2/15 | 0/15 | 0/5 |
+| 단계 한도 도달 | 2/15 | 6/15 | — |
+| 비용(15회 합계) | 약 $0.017 | 약 $0.020 | — |
+
+- Qwen4는 연차휴가 질문에서 3회 중 2회 도구를 부르지 않고 기억으로 답해 조문에 없는 내용("20일 한도", "100분의 5 가산")을 넣었습니다. 판례 질문은 3회 중 2회가 사건번호만 나열했습니다.
+- Solar는 음주운전·개인정보 보호법 질문에서 단계 한도에 자주 걸렸지만, 마무리 답변 단계 덕분에 답은 대부분 완성됐습니다. 개인정보 보호법 신구 대비는 실행마다 고른 개정이 달랐습니다.
+- 결론: 기본 모델을 `upstage/solar-mini-4-5`로 바꿨습니다(`.env`, `.env.example`). Qwen4는 시험용 주석 줄로 남겨 `LLM_MODEL` 한 줄로 바꿀 수 있습니다.
+- 중국어 섞임 후처리 제거: `agent/script_fix.py`와 `ANSWER_SCRIPT_FIX` 설정을 지웠습니다(9차에서 Qwen4 때문에 넣은 기능). 이 단계는 답에 한자가 섞였을 때만 LLM을 불렀고, 13차 답변 30개(Qwen4·Solar)에는 해당하는 답이 없었습니다. SSE `answer_reset`은 도구 호출 앞 텍스트를 지우는 용도로 그대로 있습니다. 단위 테스트 62개 통과(교정 테스트 9개 삭제, 후처리 없음을 확인하는 테스트 1개 추가).
+- 남은 일: Solar의 단계 한도 도달(6/15)을 줄일 안내(`result_hints`, `tool_call_limits`) 검토. KOSIS·bill 질문은 아직 Solar로 측정하지 않았습니다.
+
+### 검증 기록 12차 (2026-12-17, LLM을 OpenRouter로 전환)
+- 설정만 바꿨습니다(`LLM_BASE_URL`, `LLM_MODEL=qwen/qwen4-35b-a3b`, `LLM_API_KEY`). LLM 클라이언트가 이미 OpenAI 호환이라 코드 수정은 없습니다.
+- 키 확인: `GET /api/v1/key` 200, 무료 등급 계정(충전 크레딧 0). 크레딧 0에서도 유료 모델 호출이 거부되지 않고 사용액이 쌓였습니다(`GET /api/v1/credits`의 `total_usage`). 이 상태가 언제까지 허용되는지 알 수 없으므로 실제 운영 전에 크레딧을 충전합니다. 키에 걸린 $5는 지출 상한이지 잔액이 아닙니다.
+- `LLM_REASONING_EFFORT=none`을 그대로 보내도 OpenRouter가 거부하지 않았습니다.
+- Hub LLM 클라이언트 직접 호출: 일반 답변 1.4초, 도구 호출(`get_time(tz="Asia/Seoul")`) 0.8초로 정상입니다.
+- 통합 테스트 4개 통과(law, kosis, bill, LLM E2E). E2E 테스트의 LLM 확인(`_llm_up`)이 인증 헤더 없이 3초 제한으로 `/models`를 불러, 모델 수백 개를 돌려주는 OpenRouter에서 시간 초과로 건너뛰어지던 것을 고쳤습니다(인증 헤더 추가, 20초). 테스트 이름도 `test_agent_end_to_end_with_llm`으로 바꿨습니다.
+- Hub 실제 질의(OpenRouter):
+
+| 질의 | 라우팅 | 도구 호출 | 소요 | 토큰(입력/출력) |
+|---|---|---|---|---|
+| 근로기준법 제60조 연차 유급휴가 | law | search_law, get_law_text ×2 | 11.8초 | 32,672 / 1,018 |
+| 2023년 대한민국 합계출산율 | kosis | local_search, validate, get_data ×2 | 15.4초 | 51,705 / 903 |
+
+- 두 질의 모두 `finish_reason: stop`이고 답변 내용이 정상이었습니다. 로컬 qwen4 측정(8차, 질의당 수십 초~수 분)보다 빠르지만 같은 질의 조건으로 비교한 것은 아닙니다.
+- 남은 확인: SSE 스트리밍 경로, 6개 질문 × 3회 재측정, 중국어 섞임(9차) 재발 여부.
 
 ### 검증 기록 2차 (2026-12-08, 생각 모드 끔: `LLM_REASONING_EFFORT=none`)
 - 단위 테스트 34개 통과, 통합 테스트 4개 통과(law, kosis, bill, Qwen E2E)
@@ -167,6 +215,8 @@ QueryRequest → Orchestrator.run()
 - 같은 브랜치에서 코드 리뷰(9차 PR 포함): 교정 결과를 `str.replace`로 바꾸면 괄호 병기 `(章)`까지 바뀌던 문제를 낱말 단위 교체로 고쳤습니다. 단위 테스트 63개 통과.
 
 ### 검증 기록 9차 (2026-12-09, 한국어 답변의 중국어 섞임 대응)
+> 13차(2026-12-17)에서 기본 모델을 Solar로 바꾸며 아래 후처리(`script_fix.py`, `ANSWER_SCRIPT_FIX`)는 제거했습니다. 시스템 프롬프트 규칙은 남아 있습니다.
+
 qwen4는 한국어 답변 중간에 중국어 낱말을 섞습니다(8차 측정 18개 중 3개).
 
 | 시도 | 결과 |

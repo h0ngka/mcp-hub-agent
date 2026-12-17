@@ -1,7 +1,7 @@
 [project]
 name = "mcp-hub-agent"
 version = "0.1.0"
-description = "여러 MCP 서버를 관리하고 로컬 Qwen으로 질의를 처리하는 Hub Agent (JSON / SSE API)"
+description = "여러 MCP 서버를 관리하고 LLM(OpenRouter 또는 로컬 Ollama)으로 질의를 처리하는 Hub Agent (JSON / SSE API)"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -38,6 +38,6 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
-    "integration: 실제 원격 MCP 서버 / 로컬 LLM에 접속하는 테스트 (pytest -m integration)",
+    "integration: 실제 원격 MCP 서버 / LLM(LLM_BASE_URL)에 접속하는 테스트 (pytest -m integration)",
 ]
 addopts = "-m 'not integration'"

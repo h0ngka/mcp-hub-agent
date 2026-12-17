@@ -7,3 +7,6 @@ dist/
 *.egg-info/
 .DS_Store
 .vscode/
+
+# LLM_REQUEST_LOG=full 기록(질문 원문·도구 결과)
+logs/

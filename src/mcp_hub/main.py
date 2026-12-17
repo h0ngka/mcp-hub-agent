@@ -15,7 +15,7 @@ from .api import routes_admin, routes_query, routes_tools
 from .gateway import create_gateway
 from .hub import Hub
 from .llm.base import LLMClient
-from .llm.openai_compat import OpenAICompatLLM
+from .llm.openai_compat import OpenAICompatLLM, RequestLogger
 from .settings import Settings, get_settings
 
 log = logging.getLogger("mcp_hub")
@@ -25,12 +25,17 @@ _SECRET_PATH = re.compile(r"/[A-Za-z0-9_\-=]{32,}")
 _SECRET_QUERY = re.compile(r"([?&][A-Za-z_]*(?:oc|key|token|secret)[A-Za-z_]*=)[^&\s\"']+", re.IGNORECASE)
 
 
+def redact_text(text: str) -> str:
+    """URL 경로의 긴 토큰(개인 MCP 링크)과 oc·key·token 쿼리 값을 가린다."""
+    return _SECRET_QUERY.sub(r"\1***", _SECRET_PATH.sub("/***", text))
+
+
 class RedactSecrets(logging.Filter):
     """URL 경로의 긴 토큰(개인 MCP 링크)과 oc·key·token 쿼리 값을 로그에서 가린다."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
-        redacted = _SECRET_QUERY.sub(r"\1***", _SECRET_PATH.sub("/***", msg))
+        redacted = redact_text(msg)
         if redacted != msg:
             record.msg, record.args = redacted, None
         return True
@@ -56,7 +61,19 @@ def build_llm(settings: Settings) -> LLMClient:
         max_tokens=settings.llm_max_tokens,
         reasoning_effort=settings.llm_reasoning_effort or None,
         extra_body=settings.extra_body(),
+        request_logger=RequestLogger(settings.llm_request_log, redact=_llm_log_redactor(settings)),
     )
+
+
+def _llm_log_redactor(settings: Settings):
+    # 파일 기록(LLM_REQUEST_LOG=full)은 로그 필터를 거치지 않으므로 같은 규칙과 LLM 키를 직접 가린다
+    key = settings.llm_api_key if len(settings.llm_api_key or "") >= 8 else ""
+
+    def redact(text: str) -> str:
+        text = redact_text(text)
+        return text.replace(key, "***") if key else text
+
+    return redact
 
 
 def create_app(settings: Settings | None = None, hub: Hub | None = None, warm_up: bool = True) -> FastAPI:
@@ -87,7 +104,7 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, warm_up
     app = FastAPI(
         title="MCP Hub Agent",
         version=__version__,
-        description="여러 MCP 서버(법령·KOSIS·열린국회 등)를 로컬 Qwen 으로 조합해 답하는 Agent API. "
+        description="여러 MCP 서버(법령·KOSIS·열린국회 등)를 LLM(OpenRouter 또는 로컬 Ollama) 으로 조합해 답하는 Agent API. "
         "POST /v1/query 의 stream 값으로 JSON / SSE 응답을 고릅니다.",
         lifespan=lifespan,
     )
