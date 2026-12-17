@@ -131,6 +131,10 @@ QueryRequest → Orchestrator.run()
 - 넣지 않은 것: 스펙의 `MAX_ITERATIONS=5`(지금 6을 유지, 13차 근거 위와 같음), 단계별 `reasoning_effort` 분기(생각 모드를 쓰지 않고, 켜면 시간·요금이 늘며 Solar 지원이 확인되지 않음).
 - API 응답 형식은 그대로입니다. `tool_calls[].error`에 `total call limit`, `tool blocked` 값이 추가됐습니다(`docs/API.md`).
 - 단위 테스트 66개 통과(가드레일 4개 추가). 실제 KOSIS 무응답 상황 재현은 하지 않았습니다.
+- `docs/QUESTIONS.md` 전체(22개 + 이어 묻기 1쌍) 1회 실행(Solar, 합계 12분 18초, 약 $0.047):
+  - 모두 답이 나왔습니다. `tool blocked`는 "저출산 현황 + 법령 + 법안" 질의에서 `kosis_get_data` 2회 연속 시간 초과 뒤 2번 작동했고, `total call limit`은 중대재해법 쟁점 질의에서 `get_speech` 반복 호출을 3번 막았습니다.
+  - 문제: 호출 상한이 10으로 고정이라 서버 3개 질의에서 KOSIS·law가 10회를 다 써 bill을 못 부른 답이 2개("관련 법률안은 호출 한도 도달로 조회하지 못함")였습니다. 단계 한도처럼 서버 1개 추가마다 +5회(`AGENT_TOOL_CALLS_PER_EXTRA_SERVER`)로 바꿨습니다. 단위 테스트 67개 통과. 바꾼 뒤 3개 서버 질의는 다시 측정하지 않았습니다.
+  - 그 밖: KOSIS 질의 5개 모두 도구가 20초씩 응답하지 않는 일이 1~2번 있었습니다. "중대재해처벌법 개정안 토론 쟁점"은 bill `explore_issue`가 다른 법안(청년고용) 회의록을 가져와 실패했습니다(답에서 밝힘).
 
 ### 검증 기록 13차 (2026-12-17, 기본 LLM을 Solar mini 4.5로 전환)
 - `docs/QUESTIONS.md` 법령 질문 5개를 같은 Hub 코드에서 모델만 바꿔 3회씩 돌렸습니다(질문마다 두 모델을 번갈아 실행). 비교용으로 외부 Agent(Claude)가 `/v1/tools/call`로 law 도구를 직접 불러 1회 답했습니다.
@@ -316,7 +320,7 @@ Hub 질문 6개 합계:
 
 | 기능 | 설정 위치 | 동작 |
 |---|---|---|
-| 전체 도구 호출 한도 | `.env` `AGENT_MAX_TOOL_CALLS=10` | 한 요청에서 실제로 실행하는 도구 호출 수 상한. 한 단계에 여러 도구를 한꺼번에 불러도 넘으면 실행하지 않고(`error: "total call limit"`), 다음 단계에서 도구 없이 마무리(`finish_reason: max_steps`). 중복·한도로 건너뛴 호출은 세지 않음 |
+| 전체 도구 호출 한도 | `.env` `AGENT_MAX_TOOL_CALLS=10`, `AGENT_TOOL_CALLS_PER_EXTRA_SERVER=5` | 한 요청에서 실제로 실행하는 도구 호출 수 상한. 라우팅된 서버가 n개면 `10 + 5×(n-1)`(서버 3개면 20). 한 단계에 여러 도구를 한꺼번에 불러도 넘으면 실행하지 않고(`error: "total call limit"`), 다음 단계에서 도구 없이 마무리(`finish_reason: max_steps`). 중복·한도로 건너뛴 호출은 세지 않음 |
 | 도구별 연속 연결 실패 차단 | `.env` `AGENT_MAX_CONSECUTIVE_TOOL_ERRORS=2` | 같은 도구가 한 요청에서 연속 2번 연결 실패(시간 초과·연결 오류·5xx·서버 사용 불가)하면 그 요청에서 막고 "이 도구 없이 답하라"는 안내를 돌려줌(`error: "tool blocked"`). 성공하면 0으로 돌아감. 인자 오류나 도구가 돌려준 오류 결과는 세지 않음. 서버 단위 서킷 브레이커(5회, 요청 간 유지)와 별개 |
 | 서버 수에 따른 단계·시간 확장 | `.env` `AGENT_STEPS_PER_EXTRA_SERVER=1`, `AGENT_TIMEOUT_PER_EXTRA_SERVER_S=60` | 라우팅된 서버가 n개면 단계 한도는 `AGENT_MAX_STEPS + (n-1)`, 시간 한도는 `AGENT_TIMEOUT_S + 60×(n-1)`. 서버 3개면 8단계·300초. `route` 이벤트에 `max_steps` 표시 |
 | 무거운 도구 조건부 노출 | `servers.yaml` `heavy_tools`, `heavy_tool_keywords` | 질의에 키워드(경과, 논의, 토론, 심사 …)가 없으면 해당 도구를 LLM에 보여주지 않음. bill: `explore_issue`, `start_research` |

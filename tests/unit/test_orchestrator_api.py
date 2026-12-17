@@ -415,3 +415,14 @@ async def test_guardrails_can_be_disabled():
     hub.clients["law"].fail_tools = {"search_law"}
     events = await collect(hub, QueryRequest(query="q", servers=["law"]))
     assert len(hub.clients["law"].calls) == 4
+
+
+async def test_total_tool_call_limit_scales_with_routed_servers():
+    # 서버 2개로 라우팅 → 3 + 1×2 = 5회까지 실행
+    calls = [("law__search_law", {"query": q}, f"c{i}") for i, q in enumerate("abcdef")]
+    llm = FakeLLM([multi_step(*calls), text_step("끝")], route_json='{"servers": ["law", "kosis"]}')
+    hub = make_hub(llm, agent_max_tool_calls=3, agent_tool_calls_per_extra_server=2)
+    events = await collect(hub, QueryRequest(query="q"))
+    errors = [t["error"] for t in events[-1].data["tool_calls"]]
+    assert errors == [None] * 5 + ["total call limit"]
+    assert "한도(5회)" in next(m for m in llm.stream_calls[-1]["messages"] if m.get("tool_call_id") == "c5")["content"]

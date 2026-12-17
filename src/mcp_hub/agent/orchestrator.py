@@ -188,11 +188,13 @@ class Orchestrator:
         steps_per_extra_server: int = 1,
         timeout_per_extra_server_s: float = 60,
         max_tool_calls: int = 10,
+        tool_calls_per_extra_server: int = 5,
         max_consecutive_tool_errors: int = 2,
     ):
         self.hub = hub
         self.steps_per_extra_server = steps_per_extra_server
         self.max_tool_calls = max_tool_calls  # 한 요청에서 실제로 실행하는 도구 호출 수 상한(0 이하면 끔)
+        self.tool_calls_per_extra_server = tool_calls_per_extra_server  # 라우팅된 서버가 1개를 넘을 때 서버당 더하는 횟수
         self.max_consecutive_tool_errors = max_consecutive_tool_errors  # 도구별 연속 연결 실패 허용 횟수(0 이하면 끔)
         self.timeout_per_extra_server_s = timeout_per_extra_server_s
         self.llm = llm
@@ -328,6 +330,8 @@ class Orchestrator:
 
             stream_tokens = req.mode == "answer"
             max_steps = req.max_steps or self.default_max_steps + extra * self.steps_per_extra_server
+            # 전체 도구 호출 한도도 서버 수에 따라 늘린다(서버 3개 질문에서 마지막 서버를 못 부르는 일 방지)
+            max_tool_calls = self.max_tool_calls + extra * self.tool_calls_per_extra_server if self.max_tool_calls > 0 else 0
 
             # ── 3) Agent 루프 ──
             final: LLMResponse | None = None
@@ -346,7 +350,7 @@ class Orchestrator:
                 if steps >= max_steps:
                     finish = "max_steps"
                     break
-                if self.max_tool_calls > 0 and total_calls >= self.max_tool_calls:
+                if max_tool_calls > 0 and total_calls >= max_tool_calls:
                     # 전체 도구 호출 한도: 반복 한도와 같은 방식으로 도구 없이 마무리한다
                     finish = "max_steps"
                     break
@@ -390,8 +394,8 @@ class Orchestrator:
                         skipped[c.id] = _duplicate_execution(c, seen_calls[loose], True)
                     elif self.max_consecutive_tool_errors > 0 and fail_streak >= self.max_consecutive_tool_errors:
                         skipped[c.id] = _blocked_execution(c, fail_streak)
-                    elif self.max_tool_calls > 0 and total_calls >= self.max_tool_calls:
-                        skipped[c.id] = _total_limit_execution(c, self.max_tool_calls)
+                    elif max_tool_calls > 0 and total_calls >= max_tool_calls:
+                        skipped[c.id] = _total_limit_execution(c, max_tool_calls)
                     elif limit is not None and call_counts.get(c.name, 0) >= limit:
                         skipped[c.id] = _limit_execution(c, limit)
                     else:
