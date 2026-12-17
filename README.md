@@ -204,7 +204,7 @@ curl -N http://127.0.0.1:8000/v1/query \
 | `mode` | `answer`(기본)이면 답변까지, `tools_only`이면 도구 결과만 돌려줍니다 |
 | `session_id` | 같은 값을 보내면 이전 문답을 이어서 처리합니다 |
 
-JSON 응답에서 주로 보는 필드는 `answer`(답변), `routed_servers`(선택된 서버), `tool_calls`(호출한 도구와 소요 시간), `sources`(근거), `finish_reason`(`stop`이면 정상, `max_steps`나 `timeout`이면 한도에 걸려 중간 결과로 답함)입니다.
+JSON 응답에서 주로 보는 필드는 `answer`(답변), `routed_servers`(선택된 서버), `tool_calls`(호출한 도구와 소요 시간), `sources`(근거), `finish_reason`(`stop`이면 정상, `max_steps`나 `timeout`이면 반복·도구 호출·시간 한도에 걸려 중간 결과로 답함)입니다.
 
 SSE는 `start` → `route` → `tool_call`/`tool_result` → `token` … → `done` 순서로 이벤트가 옵니다. 최종 답변은 `done` 이벤트의 `answer`를 기준으로 삼습니다. `answer_reset`이 오면 그때까지 받은 `token`을 지웁니다.
 

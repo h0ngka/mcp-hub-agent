@@ -49,7 +49,8 @@ async def test_executor_parallel_and_guards():
     r = await ex.run(calls, allowed)
     assert r[0].ok and r[0].text.startswith("결과결과결") and "생략" in r[0].text
     assert not r[1].ok and r[1].error == "tool not exposed"
-    assert not r[2].ok and "connection refused" in r[2].error
+    assert not r[2].ok and "connection refused" in r[2].error and r[2].transport_error
+    assert not any(x.transport_error for x in (r[0], r[1], r[3], r[4]))  # 연결 실패만 연속 실패로 센다
     assert not r[3].ok and r[3].error == "unknown tool"
     assert not r[4].ok and "인자 오류" in r[4].text
     assert law.calls == [("search_law", {"query": "근로기준법"})]

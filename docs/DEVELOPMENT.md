@@ -123,6 +123,15 @@ QueryRequest → Orchestrator.run()
 | P6 bill 서버 | ✅ 호환용 개인 링크(`BILL_MCP_URL`)로 연결, 도구 13개. Bearer 방식은 401로 거부됨. OAuth는 추후 |
 | P7 확장 | ✅ MCP 게이트웨이(`/mcp`) / ⬜ Redis, Docker |
 
+### 검증 기록 14차 (2026-12-17, 오케스트레이터 가드레일 추가)
+- 팀 스펙(Solar mini 4.5 기준 에이전트 제어) 중 이미 있던 것: 반복 한도(`AGENT_MAX_STEPS`), 한도 도달 시 도구 없이 마무리(`FORCE_FINAL`), 같은 인자 중복 호출 차단. 그대로 둡니다.
+- 새로 넣은 것:
+  - **전체 도구 호출 한도** `AGENT_MAX_TOOL_CALLS=10`: 도구별 한도만 있어 한 단계에 여러 도구를 한꺼번에 부르면 막을 수 없었습니다. 스펙 기본값 8 대신 10으로 둡니다. 13차에서 Solar의 가장 자세한 답(음주운전 질문)이 도구 9회 실행에서 나왔기 때문입니다.
+  - **도구별 연속 연결 실패 차단** `AGENT_MAX_CONSECUTIVE_TOOL_ERRORS=2`: 12차 뒤 "2023년 합계출산율" 질의에서 KOSIS 도구가 시간 초과(20초)를 3번 내 약 60초를 잃었습니다. 이제 2번째 실패 뒤로는 그 요청에서 부르지 않습니다.
+- 넣지 않은 것: 스펙의 `MAX_ITERATIONS=5`(지금 6을 유지, 13차 근거 위와 같음), 단계별 `reasoning_effort` 분기(생각 모드를 쓰지 않고, 켜면 시간·요금이 늘며 Solar 지원이 확인되지 않음).
+- API 응답 형식은 그대로입니다. `tool_calls[].error`에 `total call limit`, `tool blocked` 값이 추가됐습니다(`docs/API.md`).
+- 단위 테스트 66개 통과(가드레일 4개 추가). 실제 KOSIS 무응답 상황 재현은 하지 않았습니다.
+
 ### 검증 기록 13차 (2026-12-17, 기본 LLM을 Solar mini 4.5로 전환)
 - `docs/QUESTIONS.md` 법령 질문 5개를 같은 Hub 코드에서 모델만 바꿔 3회씩 돌렸습니다(질문마다 두 모델을 번갈아 실행). 비교용으로 외부 Agent(Claude)가 `/v1/tools/call`로 law 도구를 직접 불러 1회 답했습니다.
 - 품질은 law 도구로 확인한 조문·판례 원문과 대조해 0~3점으로 매겼습니다(Claude 채점, 사람 검토 전).
@@ -307,6 +316,8 @@ Hub 질문 6개 합계:
 
 | 기능 | 설정 위치 | 동작 |
 |---|---|---|
+| 전체 도구 호출 한도 | `.env` `AGENT_MAX_TOOL_CALLS=10` | 한 요청에서 실제로 실행하는 도구 호출 수 상한. 한 단계에 여러 도구를 한꺼번에 불러도 넘으면 실행하지 않고(`error: "total call limit"`), 다음 단계에서 도구 없이 마무리(`finish_reason: max_steps`). 중복·한도로 건너뛴 호출은 세지 않음 |
+| 도구별 연속 연결 실패 차단 | `.env` `AGENT_MAX_CONSECUTIVE_TOOL_ERRORS=2` | 같은 도구가 한 요청에서 연속 2번 연결 실패(시간 초과·연결 오류·5xx·서버 사용 불가)하면 그 요청에서 막고 "이 도구 없이 답하라"는 안내를 돌려줌(`error: "tool blocked"`). 성공하면 0으로 돌아감. 인자 오류나 도구가 돌려준 오류 결과는 세지 않음. 서버 단위 서킷 브레이커(5회, 요청 간 유지)와 별개 |
 | 서버 수에 따른 단계·시간 확장 | `.env` `AGENT_STEPS_PER_EXTRA_SERVER=1`, `AGENT_TIMEOUT_PER_EXTRA_SERVER_S=60` | 라우팅된 서버가 n개면 단계 한도는 `AGENT_MAX_STEPS + (n-1)`, 시간 한도는 `AGENT_TIMEOUT_S + 60×(n-1)`. 서버 3개면 8단계·300초. `route` 이벤트에 `max_steps` 표시 |
 | 무거운 도구 조건부 노출 | `servers.yaml` `heavy_tools`, `heavy_tool_keywords` | 질의에 키워드(경과, 논의, 토론, 심사 …)가 없으면 해당 도구를 LLM에 보여주지 않음. bill: `explore_issue`, `start_research` |
 | 결과 옆 안내 | `servers.yaml` `result_hints` (tool, contains, hint) | 도구 결과에 특정 문자열이 있으면 결과 뒤에 `[Hub 안내]`를 덧붙임. bill: `search_bills`가 0건이면 정식 명칭과 띄어쓰기를 지키라고 안내. 시스템 프롬프트의 힌트는 작은 모델이 잊어버려서 결과 옆에 다시 붙임 |
