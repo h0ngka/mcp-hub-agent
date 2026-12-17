@@ -116,6 +116,43 @@ def _limit_execution(call: ToolCall, limit: int) -> ToolExecution:
     )
 
 
+TOTAL_LIMIT = "total call limit"
+TOOL_BLOCKED = "tool blocked"
+
+
+def _skipped_execution(call: ToolCall, error: str, text: str) -> ToolExecution:
+    server, _, tool = call.name.partition("__")
+    return ToolExecution(
+        call_id=call.id,
+        qualified_name=call.name,
+        server=server,
+        tool=tool,
+        arguments=call.arguments,
+        ok=False,
+        text=text,
+        latency_ms=0,
+        error=error,
+    )
+
+
+def _total_limit_execution(call: ToolCall, limit: int) -> ToolExecution:
+    return _skipped_execution(
+        call,
+        TOTAL_LIMIT,
+        f"이 요청의 전체 도구 호출 한도({limit}회)에 도달해 실행하지 않았습니다. "
+        "더 이상 도구를 부르지 말고 지금까지의 결과로 답하세요. 확인하지 못한 부분은 밝히세요.",
+    )
+
+
+def _blocked_execution(call: ToolCall, failures: int) -> ToolExecution:
+    return _skipped_execution(
+        call,
+        TOOL_BLOCKED,
+        f"이 도구는 이 요청에서 {failures}번 연속 응답하지 않아(시간 초과·연결 오류) 일시적으로 사용할 수 없습니다. "
+        "이 도구 없이 답하거나 다른 도구를 쓰세요. 이 도구로 확인하지 못한 부분은 답변에 밝히세요.",
+    )
+
+
 class _StreamOutcome:
     def __init__(self) -> None:
         self.response: LLMResponse | None = None
@@ -150,9 +187,13 @@ class Orchestrator:
         final_grace_s: float = 90,
         steps_per_extra_server: int = 1,
         timeout_per_extra_server_s: float = 60,
+        max_tool_calls: int = 10,
+        max_consecutive_tool_errors: int = 2,
     ):
         self.hub = hub
         self.steps_per_extra_server = steps_per_extra_server
+        self.max_tool_calls = max_tool_calls  # 한 요청에서 실제로 실행하는 도구 호출 수 상한(0 이하면 끔)
+        self.max_consecutive_tool_errors = max_consecutive_tool_errors  # 도구별 연속 연결 실패 허용 횟수(0 이하면 끔)
         self.timeout_per_extra_server_s = timeout_per_extra_server_s
         self.llm = llm
         self.router = Router(llm)
@@ -296,11 +337,17 @@ class Orchestrator:
                 f"{cfg.id}__{tool}": n for cfg in available if cfg.id in routed for tool, n in cfg.tool_call_limits.items()
             }
             call_counts: dict[str, int] = {}
+            total_calls = 0  # 실제로 실행한 도구 호출 수 (중복·한도로 건너뛴 호출은 세지 않음)
+            consecutive_errors: dict[str, int] = {}  # 도구 → 연속 연결 실패 수 (성공하면 0)
             while True:
                 if time.monotonic() > deadline:
                     finish = "timeout"
                     break
                 if steps >= max_steps:
+                    finish = "max_steps"
+                    break
+                if self.max_tool_calls > 0 and total_calls >= self.max_tool_calls:
+                    # 전체 도구 호출 한도: 반복 한도와 같은 방식으로 도구 없이 마무리한다
                     finish = "max_steps"
                     break
                 steps += 1
@@ -331,29 +378,34 @@ class Orchestrator:
                         {"call_id": c.id, "name": c.name, "arguments": c.arguments, "step": steps},
                     )
                 # 같은 도구·같은 인자(또는 결과 개수 인자만 다른) 재호출은 실제로 실행하지 않고 안내만 돌려준다
-                fresh, dup_of, limited = [], {}, {}
+                # 막힌 도구·전체 한도·도구별 한도에 걸린 호출도 실행하지 않고 안내만 돌려준다
+                fresh, skipped = [], {}
                 for c in resp.tool_calls:
                     key, loose = _call_key(c), "~" + _call_key(c, RESULT_SIZE_ARGS)
                     limit = call_limits.get(c.name)
+                    fail_streak = consecutive_errors.get(c.name, 0)
                     if key in seen_calls:
-                        dup_of[c.id] = (seen_calls[key], False)
+                        skipped[c.id] = _duplicate_execution(c, seen_calls[key], False)
                     elif loose in seen_calls:
-                        dup_of[c.id] = (seen_calls[loose], True)
+                        skipped[c.id] = _duplicate_execution(c, seen_calls[loose], True)
+                    elif self.max_consecutive_tool_errors > 0 and fail_streak >= self.max_consecutive_tool_errors:
+                        skipped[c.id] = _blocked_execution(c, fail_streak)
+                    elif self.max_tool_calls > 0 and total_calls >= self.max_tool_calls:
+                        skipped[c.id] = _total_limit_execution(c, self.max_tool_calls)
                     elif limit is not None and call_counts.get(c.name, 0) >= limit:
-                        limited[c.id] = limit
+                        skipped[c.id] = _limit_execution(c, limit)
                     else:
                         seen_calls[key] = seen_calls[loose] = c.id
                         call_counts[c.name] = call_counts.get(c.name, 0) + 1
+                        total_calls += 1
                         fresh.append(c)
                 done_map = {r.call_id: r for r in await self.hub.executor.run(fresh, allowed)}
-                results = [
-                    done_map[c.id]
-                    if c.id in done_map
-                    else _limit_execution(c, limited[c.id])
-                    if c.id in limited
-                    else _duplicate_execution(c, *dup_of[c.id])
-                    for c in resp.tool_calls
-                ]
+                for r in done_map.values():
+                    if r.ok:
+                        consecutive_errors[r.qualified_name] = 0
+                    elif r.transport_error:
+                        consecutive_errors[r.qualified_name] = consecutive_errors.get(r.qualified_name, 0) + 1
+                results = [done_map[c.id] if c.id in done_map else skipped[c.id] for c in resp.tool_calls]
                 for r in results:
                     executions.append(r)
                     yield AgentEvent(

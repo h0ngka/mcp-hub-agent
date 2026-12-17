@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # 라우팅된 서버가 1개를 넘을 때 서버 1개당 더해 주는 단계 수·시간 (복합 질의용)
     agent_steps_per_extra_server: int = 1  # env: AGENT_STEPS_PER_EXTRA_SERVER
     agent_timeout_per_extra_server_s: float = 60  # env: AGENT_TIMEOUT_PER_EXTRA_SERVER_S
+    # 한 요청에서 실제로 실행하는 도구 호출 수 상한. 한 단계에 여러 도구를 한꺼번에 부를 때의 안전장치. 0 이하면 끔
+    agent_max_tool_calls: int = 10  # env: AGENT_MAX_TOOL_CALLS
+    # 같은 도구가 이 횟수만큼 연속으로 연결 실패(시간 초과·5xx 등)하면 그 요청에서 막는다. 0 이하면 끔
+    agent_max_consecutive_tool_errors: int = 2  # env: AGENT_MAX_CONSECUTIVE_TOOL_ERRORS
     servers_config: str = "config/servers.yaml"  # env: SERVERS_CONFIG
     catalog_ttl_s: float = 600  # env: CATALOG_TTL_S — 도구 목록 캐시 유효 시간(초)
     log_level: str = "INFO"  # env: LOG_LEVEL

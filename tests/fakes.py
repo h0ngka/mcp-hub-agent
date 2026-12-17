@@ -51,6 +51,8 @@ class FakeMCPClient:
         self.fail = fail
         self._available = available
         self.calls: list[tuple[str, dict]] = []
+        self.fail_tools: set[str] = set()  # 이 도구는 연결 실패(MCPCallError)를 낸다
+        self.error_tools: set[str] = set()  # 이 도구는 오류 결과(is_error)를 돌려준다
 
     @property
     def available(self) -> bool:
@@ -65,4 +67,8 @@ class FakeMCPClient:
         self.calls.append((name, arguments))
         if self.fail:
             raise MCPCallError("connection refused")
+        if name in self.fail_tools:
+            raise MCPCallError("timeout")
+        if name in self.error_tools:
+            return ToolResult(text="잘못된 인자", is_error=True)
         return ToolResult(text=self._tools[name])

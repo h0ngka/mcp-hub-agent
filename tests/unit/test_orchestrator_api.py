@@ -3,10 +3,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mcp_hub.agent.executor import ToolExecutor
-from mcp_hub.connectors.client import ServerHealth
+from mcp_hub.connectors.client import MCPCallError, ServerHealth
 from mcp_hub.connectors.registry import ServerConfig
 from mcp_hub.connectors.resilience import CircuitBreaker
 from mcp_hub.hub import Hub
+from mcp_hub.llm.base import LLMResponse, ToolCall, Usage
 from mcp_hub.main import create_app
 from mcp_hub.output.aggregator import aggregate
 from mcp_hub.schemas import QueryRequest
@@ -326,3 +327,91 @@ async def test_tool_call_limit_per_request():
     assert [t["error"] for t in done["tool_calls"]] == [None, None, "call limit"]
     limit_msg = next(m for m in llm.stream_calls[3]["messages"] if m.get("tool_call_id") == "c3")
     assert "2회" in limit_msg["content"] and "지금까지의 결과" in limit_msg["content"]
+
+
+def multi_step(*calls: tuple[str, dict, str]) -> LLMResponse:
+    return LLMResponse(content="", tool_calls=[ToolCall(cid, name, args) for name, args, cid in calls], usage=Usage())
+
+
+async def test_total_tool_call_limit_skips_extra_parallel_calls_and_finishes():
+    # 한 단계에 여러 도구를 한꺼번에 불러도 요청 전체에서 실제 실행은 max_tool_calls 회까지
+    llm = FakeLLM(
+        [
+            multi_step(("law__search_law", {"query": "a"}, "c1"), ("law__search_law", {"query": "b"}, "c2")),
+            multi_step(("law__search_law", {"query": "c"}, "c3"), ("law__search_law", {"query": "d"}, "c4")),
+            text_step("모은 결과로 답함"),
+        ]
+    )
+    hub = make_hub(llm, max_steps=6, agent_max_tool_calls=3)
+    events = await collect(hub, QueryRequest(query="q", servers=["law"]))
+    done = events[-1].data
+    assert len(hub.clients["law"].calls) == 3
+    assert [t["error"] for t in done["tool_calls"]] == [None, None, None, "total call limit"]
+    # 한도에 닿으면 다음 단계에서 도구 없이 마무리한다(정상 답변, 예외 없음)
+    assert done["finish_reason"] == "max_steps" and done["answer"] == "모은 결과로 답함"
+    assert llm.stream_calls[-1]["tools"] is None
+    assert "전체 도구 호출 한도" in next(m for m in llm.stream_calls[-1]["messages"] if m.get("tool_call_id") == "c4")["content"]
+
+
+async def test_tool_blocked_after_consecutive_transport_errors():
+    llm = FakeLLM(
+        [
+            tool_step("law__search_law", {"query": "a"}, "c1"),
+            tool_step("law__search_law", {"query": "b"}, "c2"),
+            multi_step(("law__search_law", {"query": "c"}, "c3"), ("kosis__kosis_search", {"query": "x"}, "c4")),
+            text_step("법령 없이 답함"),
+        ],
+        route_json='{"servers": ["law", "kosis"]}',
+    )
+    hub = make_hub(llm, max_steps=6)
+    hub.clients["law"].fail_tools = {"search_law"}
+    events = await collect(hub, QueryRequest(query="q"))
+    done = events[-1].data
+    assert [t["error"] for t in done["tool_calls"]] == ["timeout", "timeout", "tool blocked", None]
+    assert len(hub.clients["law"].calls) == 2  # 세 번째는 서버로 보내지 않음
+    assert hub.clients["kosis"].calls == [("kosis_search", {"query": "x"})]  # 다른 도구는 그대로
+    assert done["finish_reason"] == "stop"
+
+
+async def test_error_counter_resets_on_success_and_ignores_tool_error_results():
+    llm = FakeLLM(
+        [
+            tool_step("law__search_law", {"query": "a"}, "c1"),  # 연결 실패 1
+            tool_step("law__search_law", {"query": "b"}, "c2"),  # 성공 → 0
+            tool_step("law__search_law", {"query": "c"}, "c3"),  # 연결 실패 1
+            tool_step("kosis__kosis_search", {"query": "x"}, "c4"),  # 오류 결과(인자 문제)는 세지 않음
+            tool_step("kosis__kosis_search", {"query": "y"}, "c5"),
+            tool_step("kosis__kosis_search", {"query": "z"}, "c6"),
+            text_step("끝"),
+        ],
+        route_json='{"servers": ["law", "kosis"]}',
+    )
+    hub = make_hub(llm, max_steps=8)
+    law, kosis = hub.clients["law"], hub.clients["kosis"]
+    real_call = law.call_tool
+
+    async def flaky(name, arguments):
+        if arguments["query"] in ("a", "c"):
+            law.calls.append((name, arguments))
+            raise MCPCallError("timeout")
+        return await real_call(name, arguments)
+
+    law.call_tool = flaky
+    kosis.error_tools = {"kosis_search"}
+    events = await collect(hub, QueryRequest(query="q"))
+    errors = [t["error"] for t in events[-1].data["tool_calls"]]
+    assert "tool blocked" not in errors
+    assert len(law.calls) == 3 and len(kosis.calls) == 3
+
+
+async def test_guardrails_can_be_disabled():
+    llm = FakeLLM(
+        [
+            multi_step(*[("law__search_law", {"query": q}, f"c{i}") for i, q in enumerate("abcd")]),
+            text_step("끝"),
+        ]
+    )
+    hub = make_hub(llm, agent_max_tool_calls=0, agent_max_consecutive_tool_errors=0)
+    hub.clients["law"].fail_tools = {"search_law"}
+    events = await collect(hub, QueryRequest(query="q", servers=["law"]))
+    assert len(hub.clients["law"].calls) == 4

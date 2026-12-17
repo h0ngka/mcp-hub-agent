@@ -33,6 +33,8 @@ class ToolExecution:
     text: str  # LLM 에 돌려줄 내용 (잘린 결과 또는 오류 메시지)
     latency_ms: int
     error: str | None = None
+    # 서버에 닿지 못한 실패(시간 초과·연결 오류·5xx·서버 사용 불가). 인자 오류나 도구가 돌려준 오류 결과는 False
+    transport_error: bool = False
 
     @property
     def preview(self) -> str:
@@ -83,7 +85,9 @@ class ToolExecutor:
     async def _one(self, call: ToolCall, allowed: set[str]) -> ToolExecution:
         started = time.monotonic()
 
-        def done(server: str, tool: str, ok: bool, text: str, error: str | None = None) -> ToolExecution:
+        def done(
+            server: str, tool: str, ok: bool, text: str, error: str | None = None, transport: bool = False
+        ) -> ToolExecution:
             return ToolExecution(
                 call_id=call.id,
                 qualified_name=call.name,
@@ -94,6 +98,7 @@ class ToolExecutor:
                 text=text,
                 latency_ms=int((time.monotonic() - started) * 1000),
                 error=error,
+                transport_error=transport,
             )
 
         try:
@@ -106,11 +111,11 @@ class ToolExecutor:
             return done(server, tool, False, f"도구 인자 오류: {call.parse_error}. 올바른 JSON 객체로 다시 호출하세요.", call.parse_error)
         client = self.clients.get(server)
         if client is None or not client.available:
-            return done(server, tool, False, f"서버 {server} 를 현재 사용할 수 없습니다.", "server unavailable")
+            return done(server, tool, False, f"서버 {server} 를 현재 사용할 수 없습니다.", "server unavailable", transport=True)
         try:
             result = await client.call_tool(tool, call.arguments)
         except MCPCallError as exc:
-            return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc))
+            return done(server, tool, False, f"도구 호출 실패: {exc}", str(exc), transport=True)
         text = result.text or "(빈 결과)"
         if server in self.result_drop_fields:
             text = compact_json(text, self.result_drop_fields[server])
